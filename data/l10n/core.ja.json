@@ -3065,6 +3065,10 @@
         "label": "Plateau 日本建物データ",
         "description": "Plateau 3D都市モデル建物データ"
       },
+      "fudeJapan": {
+        "label": "筆ポリゴン（試行）",
+        "description": "農林水産省の筆ポリゴン（田と畑の区画）です。試行の間は、URL で指定したときだけ表示します。"
+      },
       "remove": "削除"
     },
     "redo": {

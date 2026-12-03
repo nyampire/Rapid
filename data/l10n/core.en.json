@@ -1543,6 +1543,10 @@
         "label": "Plateau Japan Buildings",
         "description": "Building footprints from Japan's Plateau 3D city model project, provided by OSMFJ."
       },
+      "fudeJapan": {
+        "label": "MAFF Fude Polygons (trial)",
+        "description": "Farmland parcels from Japan's Ministry of Agriculture, Forestry and Fisheries. Shown only when listed in the URL during the trial."
+      },
       "ignored_ids": {
         "link": "{count} ignored Overture IDs",
         "link_one": "{count} ignored Overture ID",

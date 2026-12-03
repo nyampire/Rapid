@@ -118,6 +118,7 @@ export class RapidSystem extends AbstractSystem {
     const mapwithai = context.services.mapwithai;
     const overture = context.services.overture;
     const plateau = context.services.plateau;
+    const fude = context.services.fude;
 
     // This code is written in a way that we can work with whatever
     // data-providing services are installed.
@@ -126,6 +127,7 @@ export class RapidSystem extends AbstractSystem {
     if (esri)      services.push(esri);
     if (mapwithai) services.push(mapwithai);
     if (plateau)   services.push(plateau);
+    if (fude)      services.push(fude);
 
     const prerequisites = Promise.all(services.map(service => service.startAsync()));
 

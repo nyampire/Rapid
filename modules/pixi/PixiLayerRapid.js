@@ -7,6 +7,7 @@ import { PixiFeatureLine } from './PixiFeatureLine.js';
 import { PixiFeaturePoint } from './PixiFeaturePoint.js';
 import { PixiFeaturePolygon } from './PixiFeaturePolygon.js';
 import { PLATEAU_BUILDINGS_MINZOOM } from '../services/PlateauService.js';
+import { FUDE_MINZOOM } from '../services/FudeService.js';
 import { utilPlateauRenderables } from '../util/plateau_candidates.js';
 
 const MINZOOM = 15;
@@ -129,7 +130,7 @@ export class PixiLayerRapid extends AbstractLayer {
   get supported() {
     // return true if any of these are installed
     const services = this.context.services;
-    return !!(services.mapwithai || services.esri || services.overture || services.plateau);
+    return !!(services.mapwithai || services.esri || services.overture || services.plateau || services.fude);
   }
 
 
@@ -155,6 +156,7 @@ export class PixiLayerRapid extends AbstractLayer {
     const mapwithai = context.services.mapwithai;
     const overture = context.services.overture;
     const plateau = context.services.plateau;
+    const fude = context.services.fude;
 
     // This code is written in a way that we can work with whatever
     // data-providing services are installed.
@@ -163,6 +165,7 @@ export class PixiLayerRapid extends AbstractLayer {
     if (mapwithai) services.push(mapwithai);
     if (overture)  services.push(overture);
     if (plateau)   services.push(plateau);
+    if (fude)      services.push(fude);
 
     if (val && services.length) {
       Promise.all(services.map(service => service.startAsync()))
@@ -374,6 +377,15 @@ export class PixiLayerRapid extends AbstractLayer {
         service.getData(datasetID), dsGraph, isAcceptedOrIgnored
       );
       data.polygons = renderables.polygons;
+
+    /* 筆ポリゴン (農林水産省。URL の #datasets= で指定したときだけ描く) */
+    } else if (dataset.service === 'fude') {
+      // PLATEAU と同じ理由で、取得と描画を同じ閾値で止め、地図のズームそのものと比べる。
+      const mapZoom = context.viewport.transform.zoom;
+      if (mapZoom < FUDE_MINZOOM) return;
+
+      service.loadTiles(datasetID);
+      data.polygons = this._fudeRenderables(service.getData(datasetID), isAcceptedOrIgnored).polygons;
     }
 
     const pointsContainer = this.scene.groups.get('points');
@@ -400,6 +412,25 @@ export class PixiLayerRapid extends AbstractLayer {
     this.renderPolygons(areasContainer, dataset, dsGraph, frame, viewport, zoom, data);
     this.renderLines(linesContainer, dataset, dsGraph, frame, viewport, zoom, data);
     this.renderPoints(pointsContainer, dataset, dsGraph, frame, viewport, zoom, data);
+  }
+
+
+  /**
+   * _fudeRenderables
+   * 筆は閉じた way だけを面として描く。受け入れ済みか無視した筆は除く。
+   *
+   * @param   {Array}     entities  service.getData() の戻り値
+   * @param   {Function}  isAcceptedOrIgnored
+   * @return  {{polygons: Array}}
+   */
+  _fudeRenderables(entities, isAcceptedOrIgnored) {
+    const polygons = [];
+    for (const entity of entities) {
+      if (entity.type !== 'way' || !entity.isClosed()) continue;
+      if (isAcceptedOrIgnored(entity)) continue;
+      polygons.push(entity);
+    }
+    return { polygons };
   }
 
 
