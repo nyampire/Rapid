@@ -150,6 +150,7 @@ describe('RapidSystem', () => {
       ctx.services.mapwithai = new MockService([makeDataset('fbRoads')]);
       ctx.services.overture = new MockService([makeDataset('ml-buildings-overture'), makeDataset('esri-buildings')]);
       ctx.services.plateau = new MockService([makeDataset('plateauJapan')]);
+      ctx.services.fude = new MockService([{ id: 'fudeJapan', categories: new Set(), hidden: true }]);
       if (opts.withDatasetsParam) {
         ctx.systems.urlhash.initialHashParams = new Map([['datasets', 'foo,bar']]);
       }
@@ -198,6 +199,24 @@ describe('RapidSystem', () => {
       const rapid = new Rapid.RapidSystem(makeContextWithServices());
       return rapid.startAsync().then(() => {
         expect(rapid.catalog.has('plateauJapan')).to.be.true;
+      });
+    });
+
+    it('puts fudeJapan in the catalog but not on the menu by default', () => {
+      const rapid = new Rapid.RapidSystem(makeContextWithServices());
+      return rapid.startAsync().then(() => {
+        expect(rapid.catalog.has('fudeJapan')).to.be.true;
+        expect(rapid.datasets.has('fudeJapan')).to.be.false;
+        expect(rapid._enabledDatasetIDs.has('fudeJapan')).to.be.false;
+      });
+    });
+
+    it('enables fudeJapan when the URL lists it in #datasets', () => {
+      const rapid = new Rapid.RapidSystem(makeContextWithServices());
+      return rapid.startAsync().then(() => {
+        rapid._hashchange(new Map([['datasets', 'fudeJapan']]), new Map());
+        expect(rapid.datasets.get('fudeJapan')).to.exist;
+        expect(rapid.catalog.get('fudeJapan').enabled).to.be.true;
       });
     });
   });

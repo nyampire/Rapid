@@ -122,6 +122,47 @@ describe('UiRapidInspector', () => {
   });
 
 
+  describe('fude candidates', () => {
+    beforeEach(() => {
+      inspector.datum = { __service__: 'fude', __datasetid__: 'fudeJapan' };
+    });
+
+    it('reports fude-display-only for a fude datum', () => {
+      expect(inspector.isAcceptFeatureDisabled()).to.eql('fude-display-only');
+      expect(inspector._fudeDisplayOnlyDisabled()).to.eql('fude-display-only');
+    });
+
+    it('blocks a fude datum even for a poweruser or while working on a task', () => {
+      inspector.context.systems.urlhash.getParam = () => 'true';
+      inspector.context.systems.rapid.taskExtent = {};
+      expect(inspector.isAcceptFeatureDisabled()).to.eql('fude-display-only');
+    });
+
+    it('does not enter an edit when accepting a fude datum', () => {
+      let performed = 0;
+      inspector.context.systems.editor = { perform: () => { performed++; }, commit: () => { performed++; } };
+      const $wrap = d3.select('body').append('div').attr('class', 'flash-wrap');
+
+      inspector.acceptFeature(null, null);
+      inspector.acceptFeature(null, { skipCascade: true });
+      inspector.acceptFeature(null, null, 'move');
+      inspector.acceptFeature(null, null, 'rotate');
+
+      expect(performed).to.eql(0);
+      expect(inspector.context.entered).to.eql([]);
+      expect($wrap.select('.flash-text').text()).to.eql('rapid_inspector.option_accept.disabled_fude_display_only_flash');
+      $wrap.remove();
+    });
+
+    it('leaves the Plateau reasons unchanged', () => {
+      inspector.context.services.plateau.isAddBlocked = () => true;
+      inspector.datum = { __service__: 'plateau' };
+      expect(inspector.isAcceptFeatureDisabled()).to.eql('osm-layer-off');
+      expect(inspector._fudeDisplayOnlyDisabled()).to.be.null;
+    });
+  });
+
+
   describe('#_osmLayerOffDisabled', () => {
     // renderChoice() では 'accept_only_this' (この地物のみ追加) にもこの理由を
     // 効かせる。'accept' と onClick (acceptFeature) を共有していて、クリックすれば

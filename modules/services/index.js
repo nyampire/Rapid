@@ -1,4 +1,5 @@
 import { EsriService } from './EsriService.js';
+import { FudeService, FUDE_MINZOOM } from './FudeService.js';
 import { KartaviewService } from './KartaviewService.js';
 import { KeepRightService } from './KeepRightService.js';
 import { MapillaryService } from './MapillaryService.js';
@@ -21,6 +22,7 @@ import { PMTilesService } from './PMTilesService.js';
 
 export {
   EsriService,
+  FudeService,
   KartaviewService,
   KeepRightService,
   MapillaryService,
@@ -41,7 +43,7 @@ export {
   WikipediaService
 };
 
-export { PLATEAU_BUILDINGS_MINZOOM };
+export { FUDE_MINZOOM, PLATEAU_BUILDINGS_MINZOOM };
 
 // At init time, we will instantiate any that are in the 'available' collection.
 export const services = {
@@ -49,6 +51,7 @@ export const services = {
 };
 
 services.available.set('esri', EsriService);
+services.available.set('fude', FudeService);
 services.available.set('geoScribble', GeoScribbleService);
 services.available.set('kartaview', KartaviewService);
 services.available.set('keepRight', KeepRightService);

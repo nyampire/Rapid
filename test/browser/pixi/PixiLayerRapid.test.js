@@ -139,6 +139,87 @@ describe('PixiLayerRapid', () => {
   });
 
 
+  describe('#_fudeRenderables', () => {
+    function layer() {
+      return new Rapid.PixiLayerRapid(makeScene(), 'rapid');
+    }
+
+    function makeFudeWay(id, tags) {
+      const nodeIDs = ['a', 'b', 'c', 'd', 'a'].map(n => id + '-' + n);
+      return Rapid.osmWay({ id, nodes: nodeIDs, tags: tags || { landuse: 'farmland' } });
+    }
+
+    it('renders a closed fude way as a polygon', () => {
+      const way = makeFudeWay('w-1');
+      const out = layer()._fudeRenderables([way], () => false);
+      expect(out.polygons).to.eql([way]);
+    });
+
+    it('skips fude ways that were accepted or ignored', () => {
+      const way = makeFudeWay('w-1');
+      const out = layer()._fudeRenderables([way], e => e.id === 'w-1');
+      expect(out.polygons).to.be.empty;
+    });
+
+    it('skips open ways', () => {
+      const way = Rapid.osmWay({ id: 'w-2', nodes: ['a', 'b', 'c'], tags: { landuse: 'farmland' } });
+      const out = layer()._fudeRenderables([way], () => false);
+      expect(out.polygons).to.be.empty;
+    });
+
+    it('skips nodes', () => {
+      const node = Rapid.osmNode({ id: 'n-1', loc: [0, 0] });
+      const out = layer()._fudeRenderables([node], () => false);
+      expect(out.polygons).to.be.empty;
+    });
+  });
+
+
+  describe('fude dataset rendering', () => {
+    function setup(zoom, enabled) {
+      const scene = makeScene();
+      const calls = { loadTiles: 0, polygons: null };
+      const way = Rapid.osmWay({ id: 'w-1', nodes: ['a', 'b', 'c', 'a'], tags: { landuse: 'farmland' } });
+      scene.context.viewport = { transform: { zoom: zoom } };
+      scene.context.systems.rapid = { acceptIDs: new Set(), ignoreIDs: new Set() };
+      scene.context.services.fude = {
+        started: true,
+        startAsync() { return Promise.resolve(); },
+        graph() { return new Rapid.Graph(); },
+        loadTiles() { calls.loadTiles++; },
+        getData() { return [way]; }
+      };
+      const empty = { getChildByLabel() { return null; }, addChild() {} };
+      scene.groups = new Map([['basemap', empty], ['points', empty]]);
+      const layer = new Rapid.PixiLayerRapid(scene, 'rapid');
+      layer.renderPolygons = (c, ds, g, f, v, z, data) => { calls.polygons = data.polygons; };
+      layer.renderLines = () => {};
+      layer.renderPoints = () => {};
+      const dataset = { id: 'fudeJapan', service: 'fude', added: true, enabled: enabled, conflated: false };
+      return { layer, dataset, calls, way };
+    }
+
+    it('does not load fude tiles below FUDE_MINZOOM', () => {
+      const { layer, dataset, calls } = setup(15.9, true);
+      layer.renderDataset(dataset, 1, null, 16);
+      expect(calls.loadTiles).to.equal(0);
+    });
+
+    it('does not load fude tiles when fudeJapan is not enabled', () => {
+      const { layer, dataset, calls } = setup(18, false);
+      layer.renderDataset(dataset, 1, null, 18);
+      expect(calls.loadTiles).to.equal(0);
+    });
+
+    it('loads and renders fude ways at FUDE_MINZOOM', () => {
+      const { layer, dataset, calls, way } = setup(Rapid.FUDE_MINZOOM, true);
+      layer.renderDataset(dataset, 1, null, 16);
+      expect(calls.loadTiles).to.equal(1);
+      expect(calls.polygons).to.eql([way]);
+    });
+  });
+
+
   describe('_addBlocked 塗り直しの判定', () => {
     // コンストラクタは `_addBlocked` に直前の可否をキャッシュし、`layerchange` の
     // たびに値が反転したときだけ `dirtyLayer()` を呼ぶ。`layerchange` はどの

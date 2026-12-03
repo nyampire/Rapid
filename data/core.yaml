@@ -1155,6 +1155,8 @@ en:
       disabled_flash: To help improve OSM data quality, we only allow {n} AI Features to be added in each mapping session.
       disabled_osm_layer_off: Plateau buildings cannot be added while the OpenStreetMap data layer is off, because existing buildings cannot be checked for duplicates. Press Shift+O to turn it back on.
       disabled_osm_layer_off_flash: Plateau buildings cannot be added while the OpenStreetMap data layer is off. Press Shift+O to turn it back on.
+      disabled_fude_display_only: Fude polygons cannot be added yet. They are shown for review only.
+      disabled_fude_display_only_flash: Fude polygons cannot be added yet.
     option_accept_entire_building:
       label: Add Entire Feature
       description: This way is part of a multi-section building (outline + parts). Selecting this will add the outline, every part, and the relation together so the OSM structure stays consistent.
@@ -1242,6 +1244,9 @@ en:
     plateauJapan:
       label: Plateau Japan Buildings
       description: Building footprints from Japan's Plateau 3D city model project, provided by OSMFJ.
+    fudeJapan:
+      label: MAFF Fude Polygons (trial)
+      description: Farmland parcels from Japan's Ministry of Agriculture, Forestry and Fisheries. Shown only when listed in the URL during the trial.
     ignored_ids:
       link: "{count} ignored Overture IDs"
       link_one: "{count} ignored Overture ID"
