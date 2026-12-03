@@ -45,7 +45,7 @@
 - Produces:
   - `export const FUDE_MINZOOM = 16`（`modules/services/index.js` からも書き出す）
   - `class FudeService extends AbstractSystem`、`this.id = 'fude'`
-  - `getAvailableDatasets(): RapidDataset[]`。返すのは `fudeJapan` の 1 件で、`service: 'fude'`、`hidden: true`、`conflated: false`、`categories: new Set(['farmland', 'japan'])`、`color: '#ffd54f'`、`labelStringID: 'rapid_menu.fudeJapan.label'`、`descriptionStringID: 'rapid_menu.fudeJapan.description'`、`dataUsed: ['MAFF Fude Polygon']`、`itemUrl: 'https://opendata.fude.maff.go.jp/'`
+  - `getAvailableDatasets(): RapidDataset[]`。返すのは `fudeJapan` の 1 件で、`service: 'fude'`、`hidden: true`、`conflated: false`、`categories: new Set(['japan'])`、`color: '#ffd54f'`、`labelStringID: 'rapid_menu.fudeJapan.label'`、`descriptionStringID: 'rapid_menu.fudeJapan.description'`、`dataUsed: ['MAFF Fude Polygon']`、`itemUrl: 'https://opendata.fude.maff.go.jp/'`
   - `loadTiles(datasetID: string): void`、`getData(datasetID: string): osmEntity[]`、`graph(datasetID: string): Graph | undefined`、`resetAsync(): Promise`
   - 作る entity に `__fbid__`（entity の ID）、`__service__ = 'fude'`、`__datasetid__` を付ける。
 

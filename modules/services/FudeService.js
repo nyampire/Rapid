@@ -106,7 +106,9 @@ export class FudeService extends AbstractSystem {
       conflated: false,
       service: 'fude',
       hidden: true,       // 試行の間は層の一覧に出さない
-      categories: new Set(['farmland', 'japan']),
+      // 試行の間は 'japan' だけにする。公開するときに 'farmland' (と rapid_menu.category.farmland の訳) を足す。
+      // 隠したデータセットのカテゴリーもカタログの絞り込みに出るため。
+      categories: new Set(['japan']),
       dataUsed: ['MAFF Fude Polygon'],
       itemUrl: 'https://opendata.fude.maff.go.jp/',
       color: '#ffd54f',

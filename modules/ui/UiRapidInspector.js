@@ -201,12 +201,14 @@ export class UiRapidInspector {
 
   /**
    * isAcceptFeatureDisabled
-   * The "Add Feature" button is disabled for two reasons:
+   * The "Add Feature" button is disabled for three reasons, checked in this order:
+   *  - 'fude-display-only': the candidate is a Fude Polygon (farmland parcel) feature,
+   *      which cannot be added during the display-only trial.
    *  - 'osm-layer-off': the OSM data layer is switched off, so a Plateau candidate
    *      cannot be checked against existing OSM buildings before adding it.
    *  - 'limit': the user has already added more than the ACCEPT_FEATURES_LIMIT,
    *      unless they are working on a task, or in poweruser mode.
-   * @return {string?}  無効な理由 'osm-layer-off' か 'limit'。有効なら null
+   * @return {string?}  無効な理由 'fude-display-only'、'osm-layer-off'、'limit' のどれか。有効なら null
    */
   isAcceptFeatureDisabled() {
     const context = this.context;

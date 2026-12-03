@@ -85,7 +85,8 @@ describe('FudeService', () => {
       expect(ds.service).to.eql('fude');
       expect(ds.hidden).to.be.true;
       expect(ds.conflated).to.be.false;
-      expect(ds.categories.has('farmland')).to.be.true;
+      expect(ds.categories.has('japan')).to.be.true;
+      expect(ds.categories.has('farmland')).to.be.false;
     });
   });
 
