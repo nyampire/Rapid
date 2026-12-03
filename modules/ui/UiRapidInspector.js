@@ -190,6 +190,16 @@ export class UiRapidInspector {
 
 
   /**
+   * _fudeDisplayOnlyDisabled
+   * 筆ポリゴンの候補かどうか。表示だけの試行のあいだは、追加の操作をすべて止める。
+   * @return {string?}  無効な理由 'fude-display-only'。該当しなければ null
+   */
+  _fudeDisplayOnlyDisabled() {
+    return this.datum?.__service__ === 'fude' ? 'fude-display-only' : null;
+  }
+
+
+  /**
    * isAcceptFeatureDisabled
    * The "Add Feature" button is disabled for two reasons:
    *  - 'osm-layer-off': the OSM data layer is switched off, so a Plateau candidate
@@ -202,6 +212,9 @@ export class UiRapidInspector {
     const context = this.context;
     const rapid = context.systems.rapid;
     const urlhash = context.systems.urlhash;
+
+    const fudeReason = this._fudeDisplayOnlyDisabled();
+    if (fudeReason) return fudeReason;
 
     const osmLayerOffReason = this._osmLayerOffDisabled();
     if (osmLayerOffReason) return osmLayerOffReason;
@@ -236,7 +249,9 @@ export class UiRapidInspector {
 
     const disabledReason = this.isAcceptFeatureDisabled();
     if (disabledReason) {
-      const label = (disabledReason === 'osm-layer-off')
+      const label = (disabledReason === 'fude-display-only')
+        ? l10n.t('rapid_inspector.option_accept.disabled_fude_display_only_flash')
+        : (disabledReason === 'osm-layer-off')
         ? l10n.t('rapid_inspector.option_accept.disabled_osm_layer_off_flash')
         : l10n.t('rapid_inspector.option_accept.disabled_flash', { n: ACCEPT_FEATURES_LIMIT });
 
@@ -825,7 +840,7 @@ export class UiRapidInspector {
     // ただし件数上限 ('limit') は 'accept' だけに効かせる仕様なので、
     // ここでは OSM レイヤー起因の理由だけを見る _osmLayerOffDisabled() を使う。
     const disabledReason = (d.key === 'accept') ? this.isAcceptFeatureDisabled()
-      : (d.key === 'accept_only_this') ? this._osmLayerOffDisabled()
+      : (d.key === 'accept_only_this') ? (this._fudeDisplayOnlyDisabled() || this._osmLayerOffDisabled())
       : null;
     const isDisabled = !!disabledReason;
 
@@ -884,7 +899,10 @@ export class UiRapidInspector {
     // localize tooltip
     let title, shortcut;
     if (d.key === 'accept') {
-      if (disabledReason === 'osm-layer-off') {
+      if (disabledReason === 'fude-display-only') {
+        title = l10n.t('rapid_inspector.option_accept.disabled_fude_display_only');
+        shortcut = '';
+      } else if (disabledReason === 'osm-layer-off') {
         title = l10n.t('rapid_inspector.option_accept.disabled_osm_layer_off');
         shortcut = '';
       } else if (isDisabled) {
@@ -895,7 +913,10 @@ export class UiRapidInspector {
         shortcut = l10n.t('shortcuts.command.accept_feature.key');
       }
     } else if (d.key === 'accept_only_this') {
-      if (disabledReason === 'osm-layer-off') {
+      if (disabledReason === 'fude-display-only') {
+        title = l10n.t('rapid_inspector.option_accept.disabled_fude_display_only');
+        shortcut = '';
+      } else if (disabledReason === 'osm-layer-off') {
         title = l10n.t('rapid_inspector.option_accept.disabled_osm_layer_off');
         shortcut = '';
       } else {
