@@ -57,6 +57,10 @@ en:
     floor_height_low: "Each floor is {per_floor} m tall, too low for a residential building."
     floor_height_generic: The height per floor is unusual for a residential building.
     unknown: This building was flagged for a suspicious height.
+  fude_overlap_notice:
+    large: This parcel lies inside a larger existing farmland area in OSM.
+    partial: This parcel partly overlaps an existing farmland area in OSM.
+    unknown: The OSM layer is off, so overlaps with existing farmland were not checked.
   title:
     format:
       context: "{base} – {context}"
