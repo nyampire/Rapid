@@ -1,9 +1,9 @@
-import { Extent, Tiler } from '@rapid-sdk/math';
+import { Extent, Tiler, geomPolygonContainsPolygon, geomPolygonIntersectsPolygon } from '@rapid-sdk/math';
 import { utilStringQs } from '@rapid-sdk/util';
 
 import { AbstractSystem } from '../core/AbstractSystem.js';
 import { Graph, Tree, RapidDataset } from '../core/lib/index.js';
-import { osmEntity, osmNode, osmWay } from '../osm/index.js';
+import { osmEntity, osmJoinWays, osmNode, osmWay } from '../osm/index.js';
 import { utilFetchResponse, utilFudeIsFarmland, utilFudeFarmland, utilFudeClassify } from '../util/index.js';
 
 
@@ -364,7 +364,9 @@ export class FudeService extends AbstractSystem {
    * 単純な農地はタグの付いた閉じた way で、穴のある農地は type=multipolygon の relation である。
    * relation の外環のメンバーの way は、relation の形に含まれるので way としては集めない。
    * 二重に数えると、覆う割合が実際より大きくなる。
-   * 穴は面から差し引く。
+   * ただし、面を 1 つも作らなかった relation の外環の way は、way として集める。
+   * relation は外環ごとに面を作り、穴は面から差し引く。
+   * メンバーの一部しか読み込まれていない relation は `_partialMultipolygon` で形を作る。
    *
    * @param   {Extent}  extent
    * @param   {Graph}   osmGraph
@@ -383,23 +385,35 @@ export class FudeService extends AbstractSystem {
       if (entity.tags?.type !== 'multipolygon') continue;
       if (!utilFudeIsFarmland(entity.tags)) continue;
 
-      for (const m of entity.members ?? []) {
-        if (m.type === 'way' && (m.role || 'outer') === 'outer') outerWayIDs.add(m.id);
-      }
-
       let polygons = [];
       try {
-        polygons = entity.multipolygon(osmGraph)
+        const raw = entity.isComplete(osmGraph) ? entity.multipolygon(osmGraph) : this._partialMultipolygon(entity, osmGraph);
+        polygons = raw
           .map(rings => rings.filter(isRing))
           .filter(rings => rings.length && isRing(rings[0]));
       } catch (e) {
-        polygons = [];   // メンバーが欠けた relation
+        polygons = [];   // node が欠けた relation
       }
 
-      const farmland = polygons.length ? utilFudeFarmland(entity.id, polygons) : null;
-      if (farmland) farmlands.push(farmland);
+      // 外環ごとに面を作る。外環を合わせた面積で比べると、区画ほどの外環を束ねた relation が大きな農地に見えるため
+      let produced = false;
+      for (let i = 0; i < polygons.length; i++) {
+        const farmland = utilFudeFarmland(`${entity.id}#${i}`, [polygons[i]]);
+        if (farmland) {
+          farmlands.push(farmland);
+          produced = true;
+        }
+      }
+
+      // 面を作らなかった relation の外環の way は、way として数える。外すと、どちらでも数えられない
+      if (produced) {
+        for (const m of entity.members ?? []) {
+          if (m.type === 'way' && (m.role || 'outer') === 'outer') outerWayIDs.add(m.id);
+        }
+      }
     }
 
+    // relation を先に見て outerWayIDs を決めてから、way を集める
     for (const entity of entities) {
       if (entity.type !== 'way') continue;
       if (!utilFudeIsFarmland(entity.tags)) continue;
@@ -418,6 +432,40 @@ export class FudeService extends AbstractSystem {
     }
 
     return farmlands;
+  }
+
+
+  /**
+   * _partialMultipolygon
+   * メンバーの一部しか読み込まれていない multipolygon の形を、読み込んだ way だけで作る。
+   * `osmRelation.multipolygon()` は、閉じない外環を無理に閉じ、外環の無い穴を外環として返す。
+   * そのまま使うと、弦で切った形や、穴（集落や池など）を農地として数えてしまう。
+   * ここでは、つないだ way の始まりと終わりが同じ node の外環だけを使う。
+   * 穴も閉じたものだけを使い、入る外環が無い穴は捨てる。
+   *
+   * @param   {osmRelation}  relation
+   * @param   {Graph}        osmGraph
+   * @return  {Array}  `multipolygon()` と同じ形の `[[外環, 穴, ...], ...]`
+   */
+  _partialMultipolygon(relation, osmGraph) {
+    const members = relation.members ?? [];
+    const closedRings = sequences => sequences
+      .filter(seq => {
+        const nodes = seq.nodes;
+        return nodes.length >= 4 && nodes[0].id === nodes[nodes.length - 1].id;
+      })
+      .map(seq => seq.nodes.map(node => node.loc));
+
+    const outers = closedRings(osmJoinWays(members.filter(m => (m.role || 'outer') === 'outer'), osmGraph));
+    const inners = closedRings(osmJoinWays(members.filter(m => m.role === 'inner'), osmGraph));
+
+    const result = outers.map(outer => [outer]);
+    for (const inner of inners) {
+      let o = outers.findIndex(outer => geomPolygonContainsPolygon(outer, inner));
+      if (o === -1) o = outers.findIndex(outer => geomPolygonIntersectsPolygon(outer, inner, false));
+      if (o !== -1) result[o].push(inner);
+    }
+    return result;
   }
 
 

@@ -373,6 +373,108 @@ describe('FudeService', () => {
       expect(_service.overlapOf(FUDE_ID)).to.eql('none');
     });
 
+    it('relation は外環ごとに判定する', () => {
+      // 区画ほどの外環が 2 つ。面積を合わせると比 5.4 で large になるが、筆を覆う外環だけで見れば hidden
+      let r = addFarmWay(new Rapid.Graph(), 'w1', COVERS_FUDE, {});
+      r = addFarmWay(r.graph, 'w2', [137.3100, 36.7319, 137.3109, 36.7325], {});
+      const rel = Rapid.osmRelation({
+        id: 'r1',
+        tags: { type: 'multipolygon', landuse: 'farmland' },
+        members: [{ id: 'w1', type: 'way', role: 'outer' }, { id: 'w2', type: 'way', role: 'outer' }]
+      });
+      setOsm(r.graph.replace(rel), [rel]);
+
+      expect(fudeWays()).to.have.length(0);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('hidden');
+    });
+
+    // 開いた way を足す。locs の点を順に結ぶ
+    function addOpenWay(graph, wayID, locs, nodeIDs) {
+      locs.forEach((loc, i) => { graph = graph.replace(Rapid.osmNode({ id: nodeIDs[i], loc: loc })); });
+      const way = Rapid.osmWay({ id: wayID, nodes: nodeIDs, tags: {} });
+      return { graph: graph.replace(way), way };
+    }
+
+    it('メンバーが欠けた relation では、読み込んだ way で閉じない外環を使わない', () => {
+      // 筆を覆う長方形の外環を 2 本に分け、3 辺の way だけを読み込む。無理に閉じると筆を全部覆う
+      const [x0, y0, x1, y1] = COVERS_FUDE;
+      const { graph, way } = addOpenWay(new Rapid.Graph(), 'w1',
+        [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], ['n0', 'n1', 'n2', 'n3']);
+      const rel = Rapid.osmRelation({
+        id: 'r1',
+        tags: { type: 'multipolygon', landuse: 'farmland' },
+        members: [{ id: 'w1', type: 'way', role: 'outer' }, { id: 'w-missing', type: 'way', role: 'outer' }]
+      });
+      setOsm(graph.replace(rel), [way, rel]);
+
+      expect(fudeWays()).to.have.length(1);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('none');
+    });
+
+    it('メンバーが欠けた relation では、外環の無い穴を農地として数えない', () => {
+      const r = addFarmWay(new Rapid.Graph(), 'w2', COVERS_FUDE, {});
+      const rel = Rapid.osmRelation({
+        id: 'r1',
+        tags: { type: 'multipolygon', landuse: 'farmland' },
+        members: [{ id: 'w-missing', type: 'way', role: 'outer' }, { id: 'w2', type: 'way', role: 'inner' }]
+      });
+      setOsm(r.graph.replace(rel), [r.way, rel]);
+
+      expect(fudeWays()).to.have.length(1);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('none');
+    });
+
+    it('メンバーが欠けた relation でも、読み込んだ way で閉じる外環とその穴は使う', () => {
+      // 筆を覆う閉じた外環に、筆の位置の穴。もう 1 つの外環は欠けている
+      let r = addFarmWay(new Rapid.Graph(), 'w1', COVERS_FUDE, {});
+      r = addFarmWay(r.graph, 'w2', [137.3089, 36.73195, 137.30965, 36.73245], {});
+      const rel = Rapid.osmRelation({
+        id: 'r1',
+        tags: { type: 'multipolygon', landuse: 'farmland' },
+        members: [
+          { id: 'w1', type: 'way', role: 'outer' },
+          { id: 'w-missing', type: 'way', role: 'outer' },
+          { id: 'w2', type: 'way', role: 'inner' }
+        ]
+      });
+      setOsm(r.graph.replace(rel), [rel]);
+      expect(fudeWays()).to.have.length(1);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('none');   // 穴が筆を抜く
+
+      // 穴が無ければ、閉じた外環で hidden になる
+      const rel2 = Rapid.osmRelation({
+        id: 'r2',
+        tags: { type: 'multipolygon', landuse: 'farmland' },
+        members: [{ id: 'w1', type: 'way', role: 'outer' }, { id: 'w-missing', type: 'way', role: 'outer' }]
+      });
+      setOsm(r.graph.replace(rel2), [rel2]);
+      _service._invalidateOverlapCache();
+      expect(fudeWays()).to.have.length(0);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('hidden');
+    });
+
+    it('面を作らなかった relation の外環の way は、way として数える', () => {
+      // 農地のタグの付いた閉じた way w1 が、欠けた relation の外環のメンバーになっている。
+      // w1 の端に開いた way w3 がつながるので、読み込んだ way では閉じた外環ができない
+      let r = addFarmWay(new Rapid.Graph(), 'w1', COVERS_FUDE);
+      const start = r.graph.entity('w1-n0').loc;
+      r = addOpenWay(r.graph, 'w3', [start, [137.3080, 36.7310]], ['w1-n0', 'n9']);
+      const rel = Rapid.osmRelation({
+        id: 'r1',
+        tags: { type: 'multipolygon', landuse: 'farmland' },
+        members: [
+          { id: 'w1', type: 'way', role: 'outer' },
+          { id: 'w3', type: 'way', role: 'outer' },
+          { id: 'w-missing', type: 'way', role: 'outer' }
+        ]
+      });
+      const w1 = r.graph.entity('w1');
+      setOsm(r.graph.replace(rel), [w1, r.way, rel]);
+
+      expect(fudeWays()).to.have.length(0);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('hidden');
+    });
+
     it('農地以外のタグの面は材料にしない', () => {
       const { graph, way } = addFarmWay(new Rapid.Graph(), 'w1', COVERS_FUDE, { landuse: 'residential' });
       setOsm(graph, [way]);

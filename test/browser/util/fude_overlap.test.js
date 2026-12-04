@@ -52,9 +52,11 @@ describe('utilFudeClassify', () => {
     const f = Rapid.utilFudeFarmland('w1', [[sq(137.299, 36.699, 0.003)]]);  // 面積の比 9
     expect(Rapid.utilFudeClassify(fude, [f])).to.equal('large');
   });
-  it('2 枚の小さな面に半分ずつ覆われる筆は hidden', () => {
-    const a = Rapid.utilFudeFarmland('a', [[rect(137.3, 36.7, 0.0005, 0.001)]]);
-    const b = Rapid.utilFudeFarmland('b', [[rect(137.3005, 36.7, 0.0005, 0.001)]]);
+  it('2 枚の小さな面に 0.3 ずつ覆われる筆は、合計の 0.6 で hidden', () => {
+    const a = Rapid.utilFudeFarmland('a', [[rect(137.3, 36.7, 0.0003, 0.001)]]);
+    const b = Rapid.utilFudeFarmland('b', [[rect(137.3007, 36.7, 0.0003, 0.001)]]);
+    expect(Rapid.utilFudeClassify(fude, [a])).to.equal('partial');   // 1 枚だけでは隠さない
+    expect(Rapid.utilFudeClassify(fude, [b])).to.equal('partial');
     expect(Rapid.utilFudeClassify(fude, [a, b])).to.equal('hidden');
   });
   it('一部だけ重なる筆は partial', () => {
@@ -74,9 +76,11 @@ describe('utilFudeClassify', () => {
     const f = Rapid.utilFudeFarmland('w1', [[sq(137.29, 36.69, 0.03), sq(137.299, 36.699, 0.003)]]);
     expect(Rapid.utilFudeClassify(fude, [f])).to.equal('none');
   });
-  it('外環が 2 つの relation は両方の外環で判定する', () => {
-    const f = Rapid.utilFudeFarmland('r1', [[sq(137.0, 36.0, 0.01)], [sq(137.299, 36.699, 0.003)]]);
-    expect(Rapid.utilFudeClassify(fude, [f])).to.equal('large');
+  it('外環が 2 つの relation は外環ごとの面で判定する', () => {
+    // FudeService は relation の外環ごとに面を作る。区画ほどの外環が 2 つあり、片方が筆と同じ形なら hidden
+    const f0 = Rapid.utilFudeFarmland('r1#0', [[sq(137.3, 36.7, 0.001)]]);
+    const f1 = Rapid.utilFudeFarmland('r1#1', [[sq(137.302, 36.7, 0.001)]]);
+    expect(Rapid.utilFudeClassify(fude, [f0, f1])).to.equal('hidden');
   });
   it('壊れた面は飛ばして、ほかの面で判定を続ける', () => {
     const broken = { id: 'bad', polygons: [[[[137.3, 36.7], [137.3005, 36.7005]]]], area: 1e-6, bbox: { minX: 137.3, minY: 36.7, maxX: 137.3005, maxY: 36.7005 } };
