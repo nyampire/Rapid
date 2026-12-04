@@ -17,4 +17,5 @@ export { utilTriggerEvent } from './trigger_event.js';
 export { utilBuildingRelationInfo } from './building_relation.js';
 export { utilApplyPlateauSourceTags, utilClearPlateauSourceRef } from './plateau_changeset_tags.js';
 export { utilPlateauHeightWarningMessages, utilPlateauTransferWarningMessages, utilPlateauHasTransferWarning } from './plateau_height_warning.js';
+export { FUDE_PARCEL_SIZE_RATIO, FUDE_HIDE_COVERAGE, FUDE_TOUCH_COVERAGE, utilFudeIsFarmland, utilFudePolygonsArea, utilFudeFarmland, utilFudeClassify } from './fude_overlap.js';
 export { utilNearestPlateauCandidate } from './plateau_nearest_candidate.js';
