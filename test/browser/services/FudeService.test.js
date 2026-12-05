@@ -4,10 +4,14 @@ describe('FudeService', () => {
   class MockEditSystem {
     constructor() {
       this._graph = new Rapid.Graph();
+      this._baseGraph = new Rapid.Graph();
+      this._difference = null;
       this._entities = [];
       this._listeners = new Map();   // Map(eventName -> Array(callback))
     }
     get staging() { return { graph: this._graph }; }
+    get base() { return { graph: this._baseGraph }; }
+    difference() { return this._difference; }
     intersects() { return this._entities; }
     on(eventName, callback) {
       if (!this._listeners.has(eventName)) this._listeners.set(eventName, []);
@@ -538,6 +542,242 @@ describe('FudeService', () => {
     });
   });
 
+
+  describe('#hasMixedEdits', () => {
+    const FUDE_WAY = 'w-10000000000001';
+    const FUDE_NODES = ['n-100000000000010000', 'n-100000000000010001', 'n-100000000000010002', 'n-100000000000010003'];
+    const FARM_TAGS = { landuse: 'farmland', farmland: 'paddy' };
+
+    // 筆の way と点を作る（受け入れのあとの形。fude: のタグは無い）
+    function fudeEntities() {
+      const nodes = FUDE_NODES.map((id, i) => Rapid.osmNode({ id: id, loc: [137.309 + (i % 2) * 0.0005, 36.732 + Math.floor(i / 2) * 0.0004] }));
+      const way = Rapid.osmWay({ id: FUDE_WAY, nodes: [...FUDE_NODES, FUDE_NODES[0]], tags: FARM_TAGS });
+      return [...nodes, way];
+    }
+
+    // 既存の OSM のデータ: 農地の面 w1 と道路 w2。点 n2 を両方が共有する
+    function osmBase() {
+      return new Rapid.Graph([
+        Rapid.osmNode({ id: 'n1', loc: [137.30, 36.73] }),
+        Rapid.osmNode({ id: 'n2', loc: [137.31, 36.73] }),
+        Rapid.osmNode({ id: 'n3', loc: [137.31, 36.74] }),
+        Rapid.osmNode({ id: 'n4', loc: [137.32, 36.74] }),
+        Rapid.osmWay({ id: 'w1', nodes: ['n1', 'n2', 'n3', 'n1'], tags: { landuse: 'farmland' } }),
+        Rapid.osmWay({ id: 'w2', nodes: ['n2', 'n4'], tags: { highway: 'residential' } }),
+        Rapid.osmWay({ id: 'w3', nodes: ['n3', 'n4'], tags: { building: 'yes' } })
+      ]);
+    }
+
+    function setEdits(base, head) {
+      const editor = _service.context.systems.editor;
+      editor._baseGraph = base;
+      editor._graph = head;
+      editor._difference = new Rapid.Difference(base, head);
+    }
+
+    function addFude(graph) {
+      return fudeEntities().reduce((g, e) => g.replace(e), graph);
+    }
+
+    it('筆だけの編集では false', () => {
+      const base = osmBase();
+      setEdits(base, addFude(base));
+      expect(_service.hasMixedEdits()).to.be.false;
+    });
+
+    it('筆と既存の農地の面の変更だけなら false', () => {
+      const base = osmBase();
+      let head = addFude(base);
+      head = head.replace(base.entity('w1').update({ tags: { landuse: 'meadow' } }));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.false;
+    });
+
+    it('筆に新しく足した点（小さな負の ID、タグなし）は false', () => {
+      const base = osmBase();
+      let head = addFude(base);
+      const added = Rapid.osmNode({ id: 'n-1', loc: [137.3092, 36.7319] });
+      const way = head.entity(FUDE_WAY);
+      head = head.replace(added).replace(way.addNode(added.id, 1));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.false;
+    });
+
+    it('筆と建物の編集が混ざれば true', () => {
+      const base = osmBase();
+      let head = addFude(base);
+      head = head.replace(base.entity('w3').update({ tags: { building: 'house' } }));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.true;
+    });
+
+    it('筆とタグ付きの点の作成が混ざれば true', () => {
+      const base = osmBase();
+      let head = addFude(base);
+      head = head.replace(Rapid.osmNode({ id: 'n-1', loc: [137.33, 36.75], tags: { amenity: 'bench' } }));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.true;
+    });
+
+    it('筆と、親の無いタグなしの点の作成が混ざれば true', () => {
+      const base = osmBase();
+      let head = addFude(base);
+      head = head.replace(Rapid.osmNode({ id: 'n-1', loc: [137.33, 36.75] }));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.true;
+    });
+
+    it('農地の面だけに属する点を動かすのは false', () => {
+      const base = osmBase();
+      let head = addFude(base);
+      head = head.replace(base.entity('n1').move([137.301, 36.731]));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.false;
+    });
+
+    it('農地と道路が共有する点を動かせば true', () => {
+      const base = osmBase();
+      let head = addFude(base);
+      head = head.replace(base.entity('n2').move([137.311, 36.731]));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.true;
+    });
+
+    it('農地の面から点を消すのは false（変更の前のグラフの親を見る）', () => {
+      const base = new Rapid.Graph([
+        Rapid.osmNode({ id: 'n1', loc: [137.30, 36.73] }),
+        Rapid.osmNode({ id: 'n2', loc: [137.31, 36.73] }),
+        Rapid.osmNode({ id: 'n3', loc: [137.31, 36.74] }),
+        Rapid.osmNode({ id: 'n4', loc: [137.30, 36.74] }),
+        Rapid.osmWay({ id: 'w1', nodes: ['n1', 'n2', 'n3', 'n4', 'n1'], tags: { landuse: 'farmland' } })
+      ]);
+      let head = addFude(base);
+      head = head.replace(base.entity('w1').update({ nodes: ['n1', 'n2', 'n4', 'n1'] }));
+      head = head.remove(base.entity('n3'));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.false;
+    });
+
+    // 農地の multipolygon r1 の外環 w5（タグなし）と、経路の relation r2 のメンバー w6（タグなし）
+    function relationBase() {
+      return new Rapid.Graph([
+        Rapid.osmNode({ id: 'n1', loc: [137.30, 36.73] }),
+        Rapid.osmNode({ id: 'n2', loc: [137.31, 36.73] }),
+        Rapid.osmNode({ id: 'n3', loc: [137.31, 36.74] }),
+        Rapid.osmNode({ id: 'n4', loc: [137.32, 36.74] }),
+        Rapid.osmNode({ id: 'n5', loc: [137.33, 36.74] }),
+        Rapid.osmWay({ id: 'w5', nodes: ['n1', 'n2', 'n3', 'n1'] }),
+        Rapid.osmWay({ id: 'w6', nodes: ['n4', 'n5'] }),
+        Rapid.osmRelation({ id: 'r1', tags: { type: 'multipolygon', landuse: 'farmland' }, members: [{ id: 'w5', type: 'way', role: 'outer' }] }),
+        Rapid.osmRelation({ id: 'r2', tags: { type: 'route', route: 'hiking' }, members: [{ id: 'w6', type: 'way', role: '' }] })
+      ]);
+    }
+
+    it('農地の multipolygon の、タグの無い外環の way の変更は false', () => {
+      const base = relationBase();
+      let head = addFude(base);
+      head = head.replace(base.entity('w5').update({ nodes: ['n1', 'n2', 'n3', 'n4', 'n1'] }));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.false;
+    });
+
+    it('農地の multipolygon の、タグの無い外環の点を動かしても false', () => {
+      const base = relationBase();
+      let head = addFude(base);
+      head = head.replace(base.entity('n2').move([137.311, 36.731]));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.false;
+    });
+
+    it('タグの無い way でも、農地でない relation のメンバーなら true', () => {
+      const base = relationBase();
+      let head = addFude(base);
+      head = head.replace(base.entity('w6').update({ nodes: ['n4', 'n5', 'n3'] }));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.true;
+    });
+
+    it('筆を含まない編集では、何が混ざっていても false', () => {
+      const base = osmBase();
+      let head = base.replace(base.entity('w3').update({ tags: { building: 'house' } }));
+      head = head.replace(Rapid.osmNode({ id: 'n-1', loc: [137.33, 36.75], tags: { amenity: 'bench' } }));
+      head = head.replace(base.entity('n2').move([137.311, 36.731]));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.false;
+    });
+
+    it('小さな負の ID の農地の way の作成は筆とみなさない', () => {
+      const base = osmBase();
+      let head = base.replace(Rapid.osmWay({ id: 'w-1', nodes: ['n1', 'n3', 'n4', 'n1'], tags: FARM_TAGS }));
+      head = head.replace(base.entity('w3').update({ tags: { building: 'house' } }));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.false;
+    });
+
+    it('差分が読めないときは false を返し、例外を出さない', () => {
+      const warnings = [];
+      console.warn = (...args) => warnings.push(args);   // eslint-disable-line no-console
+      const editor = _service.context.systems.editor;
+      editor._difference = null;
+      expect(_service.hasMixedEdits()).to.be.false;
+
+      editor._difference = { changes: 'broken' };
+      expect(() => _service.hasMixedEdits()).not.to.throw();
+      expect(_service.hasMixedEdits()).to.be.false;
+
+      editor.difference = () => { throw new Error('boom'); };
+      expect(() => _service.hasMixedEdits()).not.to.throw();
+      expect(_service.hasMixedEdits()).to.be.false;
+      expect(warnings.length).to.be.greaterThan(0);
+    });
+  });
+
+
+  describe('#hasFudeEdits', () => {
+    const FUDE_WAY = 'w-10000000000001';
+    const FUDE_NODES = ['n-100000000000010000', 'n-100000000000010001', 'n-100000000000010002'];
+
+    function fudeEntities() {
+      const nodes = FUDE_NODES.map((id, i) => Rapid.osmNode({ id: id, loc: [137.309 + i * 0.0005, 36.732 + (i % 2) * 0.0004] }));
+      const way = Rapid.osmWay({ id: FUDE_WAY, nodes: [...FUDE_NODES, FUDE_NODES[0]], tags: { landuse: 'farmland' } });
+      return [...nodes, way];
+    }
+
+    function setEdits(base, head) {
+      const editor = _service.context.systems.editor;
+      editor._baseGraph = base;
+      editor._graph = head;
+      editor._difference = new Rapid.Difference(base, head);
+    }
+
+    it('筆の way を作れば true', () => {
+      const base = new Rapid.Graph();
+      setEdits(base, fudeEntities().reduce((g, e) => g.replace(e), base));
+      expect(_service.hasFudeEdits()).to.be.true;
+    });
+
+    it('筆を作ってから消せば false', () => {
+      const base = new Rapid.Graph();
+      const entities = fudeEntities();
+      let head = entities.reduce((g, e) => g.replace(e), base);
+      head = entities.reduce((g, e) => g.remove(e), head);
+      setEdits(base, head);
+      expect(_service.hasFudeEdits()).to.be.false;
+    });
+
+    it('小さな負の ID の農地の way だけなら false', () => {
+      const base = new Rapid.Graph();
+      const nodes = ['n-1', 'n-2', 'n-3'].map((id, i) => Rapid.osmNode({ id: id, loc: [137.30 + i * 0.001, 36.73 + (i % 2) * 0.001] }));
+      const way = Rapid.osmWay({ id: 'w-1', nodes: ['n-1', 'n-2', 'n-3', 'n-1'], tags: { landuse: 'farmland' } });
+      setEdits(base, [...nodes, way].reduce((g, e) => g.replace(e), base));
+      expect(_service.hasFudeEdits()).to.be.false;
+    });
+
+    it('差分が読めないときは false', () => {
+      _service.context.systems.editor._difference = null;
+      expect(_service.hasFudeEdits()).to.be.false;
+    });
+  });
 
   describe('#resetAsync', () => {
     it('clears the loaded graph', async () => {

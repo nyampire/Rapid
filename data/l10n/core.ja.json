@@ -633,6 +633,7 @@
       "cancel": "キャンセル",
       "changes": "変更",
       "comment_needed_message": "まず変更セットのコメントを追加してください。",
+      "fude_mixed_message": "筆を含む編集は、ほかの編集と別の changeset で送ります。筆か、ほかの編集のどちらかを取り消してから送ってください。",
       "created": "作成した地物",
       "deleted": "削除した地物",
       "download_changes": "osmChangeファイルをダウンロード",
@@ -3018,8 +3019,8 @@
         "disabled_flash": "OSM のデータ品質を保つため、1 回のマッピングで追加できる AI 地物は {n} 件までです。",
         "disabled_osm_layer_off": "OpenStreetMap のデータのレイヤーが消えているあいだは、Plateau の建物を追加できません。既存の建物と重なるかを確かめられないためです。Shift+O で戻せます。",
         "disabled_osm_layer_off_flash": "OpenStreetMap のデータのレイヤーが消えているあいだは、Plateau の建物を追加できません。Shift+O で戻せます。",
-        "disabled_fude_display_only": "筆ポリゴンはまだ追加できません。確認のための表示です。",
-        "disabled_fude_display_only_flash": "筆ポリゴンはまだ追加できません。"
+        "disabled_fude_osm_layer_off": "OpenStreetMap のデータのレイヤーが消えているあいだは、筆を追加できません。既存の農地と重なるかを確かめられないためです。Shift+O で戻せます。",
+        "disabled_fude_osm_layer_off_flash": "OpenStreetMap のデータのレイヤーが消えているあいだは、筆を追加できません。Shift+O で戻せます。"
       },
       "option_accept_entire_building": {
         "label": "地物全体を追加",

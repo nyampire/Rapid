@@ -123,42 +123,93 @@ describe('UiRapidInspector', () => {
 
 
   describe('fude candidates', () => {
+    let overlap;
     beforeEach(() => {
-      inspector.datum = { __service__: 'fude', __datasetid__: 'fudeJapan' };
+      overlap = 'none';
+      inspector.context.services.fude = { overlapOf: () => overlap };
+      inspector.datum = { id: 'w-10000000000001', __service__: 'fude', __datasetid__: 'fudeJapan', tags: {} };
     });
 
-    it('reports fude-display-only for a fude datum', () => {
-      expect(inspector.isAcceptFeatureDisabled()).to.eql('fude-display-only');
-      expect(inspector._fudeDisplayOnlyDisabled()).to.eql('fude-display-only');
+    it('筆を追加できる', () => {
+      overlap = 'none';
+      expect(inspector.isAcceptFeatureDisabled()).to.be.null;
     });
 
-    it('blocks a fude datum even for a poweruser or while working on a task', () => {
+    it('大きな面の中の筆も追加できる', () => {
+      overlap = 'large';
+      expect(inspector.isAcceptFeatureDisabled()).to.be.null;
+    });
+
+    it('一部だけ重なる筆も追加できる', () => {
+      overlap = 'partial';
+      expect(inspector.isAcceptFeatureDisabled()).to.be.null;
+    });
+
+    it('重なりを判定できない筆は osm-layer-off で止める', () => {
+      overlap = 'unknown';
+      expect(inspector.isAcceptFeatureDisabled()).to.eql('osm-layer-off');
+      expect(inspector._osmLayerOffDisabled()).to.eql('osm-layer-off');
+    });
+
+    it('重なりを判定できない筆は、poweruser や作業中でも止める', () => {
+      overlap = 'unknown';
       inspector.context.systems.urlhash.getParam = () => 'true';
       inspector.context.systems.rapid.taskExtent = {};
-      expect(inspector.isAcceptFeatureDisabled()).to.eql('fude-display-only');
+      expect(inspector.isAcceptFeatureDisabled()).to.eql('osm-layer-off');
     });
 
-    it('does not enter an edit when accepting a fude datum', () => {
-      let performed = 0;
-      inspector.context.systems.editor = { perform: () => { performed++; }, commit: () => { performed++; } };
-      const $wrap = d3.select('body').append('div').attr('class', 'flash-wrap');
+    it('筆の窓口が無くても例外を出さない', () => {
+      inspector.context.services = {};
+      expect(inspector.isAcceptFeatureDisabled()).to.be.null;
+    });
 
-      inspector.acceptFeature(null, null);
-      inspector.acceptFeature(null, { skipCascade: true });
+    it('受け入れの annotation の dataUsed に年度を入れる', () => {
+      const way = Rapid.osmWay({ id: 'w-10000000000001', nodes: [], tags: { landuse: 'farmland', 'fude:issue_year': '2025' } });
+      const graph = new Rapid.Graph([way]);
+      inspector.datum = Object.assign(way, { __service__: 'fude', __datasetid__: 'fudeJapan' });
+      inspector.context.services.fude.graph = () => graph;
+      inspector.context.systems.rapid.datasets = new Map();
+      let committed = null;
+      inspector.context.systems.editor = { perform: () => {}, commit: (opts) => { committed = opts; }, tree: null };
+
       inspector.acceptFeature(null, null, 'move');
-      inspector.acceptFeature(null, null, 'rotate');
+      expect(committed.annotation.dataUsed).to.eql(['MAFF Fude Polygon 2025']);
+    });
 
-      expect(performed).to.eql(0);
-      expect(inspector.context.entered).to.eql([]);
-      expect($wrap.select('.flash-text').text()).to.eql('rapid_inspector.option_accept.disabled_fude_display_only_flash');
+    it('年度が無い筆の dataUsed は年度なしになる', () => {
+      const way = Rapid.osmWay({ id: 'w-10000000000001', nodes: [], tags: { landuse: 'farmland' } });
+      const graph = new Rapid.Graph([way]);
+      inspector.datum = Object.assign(way, { __service__: 'fude', __datasetid__: 'fudeJapan' });
+      inspector.context.services.fude.graph = () => graph;
+      inspector.context.systems.rapid.datasets = new Map();
+      let committed = null;
+      inspector.context.systems.editor = { perform: () => {}, commit: (opts) => { committed = opts; }, tree: null };
+
+      inspector.acceptFeature(null, null, 'move');
+      expect(committed.annotation.dataUsed).to.eql(['MAFF Fude Polygon']);
+    });
+
+    it('unknown の筆の説明と flash は筆の文言を使う', () => {
+      overlap = 'unknown';
+      expect(inspector._osmLayerOffStringID(false)).to.eql('rapid_inspector.option_accept.disabled_fude_osm_layer_off');
+      expect(inspector._osmLayerOffStringID(true)).to.eql('rapid_inspector.option_accept.disabled_fude_osm_layer_off_flash');
+
+      const $wrap = d3.select('body').append('div').attr('class', 'flash-wrap');
+      inspector.acceptFeature(null, null);
+      expect($wrap.select('.flash-text').text()).to.eql('rapid_inspector.option_accept.disabled_fude_osm_layer_off_flash');
       $wrap.remove();
+    });
+
+    it('Plateau の説明は従来の文言のまま', () => {
+      inspector.datum = { __service__: 'plateau' };
+      expect(inspector._osmLayerOffStringID(false)).to.eql('rapid_inspector.option_accept.disabled_osm_layer_off');
+      expect(inspector._osmLayerOffStringID(true)).to.eql('rapid_inspector.option_accept.disabled_osm_layer_off_flash');
     });
 
     it('leaves the Plateau reasons unchanged', () => {
       inspector.context.services.plateau.isAddBlocked = () => true;
       inspector.datum = { __service__: 'plateau' };
       expect(inspector.isAcceptFeatureDisabled()).to.eql('osm-layer-off');
-      expect(inspector._fudeDisplayOnlyDisabled()).to.be.null;
     });
   });
 

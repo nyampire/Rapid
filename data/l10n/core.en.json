@@ -817,6 +817,7 @@
       "created": "Created",
       "outstanding_errors_message": "Please resolve all errors first. {count} remaining.",
       "comment_needed_message": "Please add a changeset comment first.",
+      "fude_mixed_message": "Fude polygon edits must be uploaded in their own changeset. Undo either the Fude polygons or the other edits before uploading.",
       "about_changeset_comments": "About changeset comments",
       "about_changeset_comments_link": "//wiki.openstreetmap.org/wiki/Good_changeset_comments",
       "google_warning": "You mentioned Google in this comment: remember that copying from Google Maps is strictly forbidden.",
@@ -1441,8 +1442,8 @@
         "disabled_flash": "To help improve OSM data quality, we only allow {n} AI Features to be added in each mapping session.",
         "disabled_osm_layer_off": "Plateau buildings cannot be added while the OpenStreetMap data layer is off, because existing buildings cannot be checked for duplicates. Press Shift+O to turn it back on.",
         "disabled_osm_layer_off_flash": "Plateau buildings cannot be added while the OpenStreetMap data layer is off. Press Shift+O to turn it back on.",
-        "disabled_fude_display_only": "Fude polygons cannot be added yet. They are shown for review only.",
-        "disabled_fude_display_only_flash": "Fude polygons cannot be added yet."
+        "disabled_fude_osm_layer_off": "Fude polygons cannot be added while the OpenStreetMap data layer is off, because existing farmland cannot be checked for duplicates. Press Shift+O to turn it back on.",
+        "disabled_fude_osm_layer_off_flash": "Fude polygons cannot be added while the OpenStreetMap data layer is off. Press Shift+O to turn it back on."
       },
       "option_accept_entire_building": {
         "label": "Add Entire Feature",

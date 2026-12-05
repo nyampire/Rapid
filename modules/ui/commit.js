@@ -10,7 +10,10 @@ import { uiChangesetEditor } from './changeset_editor.js';
 import { uiSectionChanges } from './sections/changes.js';
 import { uiCommitWarnings } from './commit_warnings.js';
 import { uiSectionRawTagEditor } from './sections/raw_tag_editor.js';
-import { utilApplyPlateauSourceTags, utilClearPlateauSourceRef, utilDetect, utilRebind } from '../util/index.js';
+import {
+  utilApplyFudeSourceTags, utilApplyPlateauSourceTags, utilClearFudeSourceTags, utilClearPlateauSourceRef,
+  utilDetect, utilFudeRemoveDataUsed, utilFudeYearsUsed, utilRebind
+} from '../util/index.js';
 import { PLATEAU_SOURCE, PLATEAU_TOOL_SOURCE } from '../util/plateau_changeset_tags.js';
 
 
@@ -272,6 +275,17 @@ export function uiCommit(context) {
       setDataUsed = context.cleanTagValue(Array.from(used.data).filter(Boolean).join(';'));
     }
 
+    // 筆ポリゴンを使ったとみなすのは、差分に筆の way がまだあるときだけにする。
+    // 筆を消しても annotation の dataUsed は残るため。
+    // 使っていなければ、PLATEAU の値を入れる前に筆の出典を外す。
+    // 筆の source_ref が残っていると、PLATEAU の source_ref が入らないため。
+    const fude = utilFudeYearsUsed(used.data);
+    const usedFude = fude.used && !!context.services.fude?.hasFudeEdits?.();
+    if (!usedFude) {
+      utilClearFudeSourceTags(sources, tags);
+      setDataUsed = context.cleanTagValue(utilFudeRemoveDataUsed(used.data).filter(Boolean).join(';'));
+    }
+
     // Record the data origin and the tool when Plateau buildings data is used.
     // `source_ref` has to be withdrawn again when it isn't -- this runs on every
     // render, so an undone transfer must not leave the provenance behind.
@@ -280,6 +294,12 @@ export function uiCommit(context) {
     } else {
       utilClearPlateauSourceRef(tags);
     }
+
+    // 筆ポリゴンを使ったときは、年度ごとの出典を付ける。
+    if (usedFude) {
+      utilApplyFudeSourceTags(sources, tags, fude.years);
+    }
+
     if (setDataUsed) {
       tags.data_used = setDataUsed;
     } else {
@@ -608,6 +628,9 @@ export function uiCommit(context) {
 
     if (errors.length) {
       return l10n.t('commit.outstanding_errors_message', { count: errors.length });
+
+    } else if (context.services.fude?.hasMixedEdits?.()) {
+      return l10n.t('commit.fude_mixed_message');
 
     } else {
       const comment = uploader.changeset?.tags?.comment ?? '';
