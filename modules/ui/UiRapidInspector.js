@@ -10,6 +10,7 @@ import { utilCmd } from '../util/cmd.js';
 import { utilKeybinding } from '../util/keybinding.js';
 import { utilNearestPlateauCandidate } from '../util/plateau_nearest_candidate.js';
 import { utilPlateauCandidates } from '../util/plateau_candidates.js';
+import { utilFudeDataUsed } from '../util/fude_changeset_tags.js';
 import { utilBuildingRelationInfo } from '../util/building_relation.js';
 import { uiPlateauHeightWarning } from './plateau_height_warning.js';
 import { uiFudeOverlapNotice } from './fude_overlap_notice.js';
@@ -176,7 +177,7 @@ export class UiRapidInspector {
 
   /**
    * _osmLayerOffDisabled
-   * PLATEAU の候補で、OSM レイヤーが消えているために重なりを確かめられない状態かどうか。
+   * PLATEAU と筆の候補で、OSM レイヤーが消えているために重なりを確かめられない状態かどうか。
    * `isAcceptFeatureDisabled()` (「この地物を追加」) と `renderChoice()` の
    * 「この地物のみ追加」の両方がこの理由だけを個別に必要とするため、判定を独立させた。
    * 「この地物のみ追加」には件数上限 ('limit') を適用しない。
@@ -188,38 +189,27 @@ export class UiRapidInspector {
     // 上限を外している利用者にも効かせるため先に見る。
     const plateau = this.context.services?.plateau;
     if (this.datum?.__service__ === 'plateau' && plateau?.isAddBlocked?.()) return 'osm-layer-off';
+
+    // 筆も同じ理由で止める。重なりを判定できないまま追加すると、二重登録になり得る。
+    const fude = this.context.services?.fude;
+    if (this.datum?.__service__ === 'fude' && fude?.overlapOf?.(this.datum.id) === 'unknown') return 'osm-layer-off';
     return null;
   }
 
 
   /**
-   * _fudeDisplayOnlyDisabled
-   * 筆ポリゴンの候補かどうか。表示だけの試行のあいだは、追加の操作をすべて止める。
-   * @return {string?}  無効な理由 'fude-display-only'。該当しなければ null
-   */
-  _fudeDisplayOnlyDisabled() {
-    return this.datum?.__service__ === 'fude' ? 'fude-display-only' : null;
-  }
-
-
-  /**
    * isAcceptFeatureDisabled
-   * The "Add Feature" button is disabled for three reasons, checked in this order:
-   *  - 'fude-display-only': the candidate is a Fude Polygon (farmland parcel) feature,
-   *      which cannot be added during the display-only trial.
-   *  - 'osm-layer-off': the OSM data layer is switched off, so a Plateau candidate
-   *      cannot be checked against existing OSM buildings before adding it.
+   * The "Add Feature" button is disabled for two reasons, checked in this order:
+   *  - 'osm-layer-off': the OSM data layer is switched off, so a Plateau or Fude candidate
+   *      cannot be checked against existing OSM features before adding it.
    *  - 'limit': the user has already added more than the ACCEPT_FEATURES_LIMIT,
    *      unless they are working on a task, or in poweruser mode.
-   * @return {string?}  無効な理由 'fude-display-only'、'osm-layer-off'、'limit' のどれか。有効なら null
+   * @return {string?}  無効な理由 'osm-layer-off'、'limit' のどれか。有効なら null
    */
   isAcceptFeatureDisabled() {
     const context = this.context;
     const rapid = context.systems.rapid;
     const urlhash = context.systems.urlhash;
-
-    const fudeReason = this._fudeDisplayOnlyDisabled();
-    if (fudeReason) return fudeReason;
 
     const osmLayerOffReason = this._osmLayerOffDisabled();
     if (osmLayerOffReason) return osmLayerOffReason;
@@ -254,9 +244,7 @@ export class UiRapidInspector {
 
     const disabledReason = this.isAcceptFeatureDisabled();
     if (disabledReason) {
-      const label = (disabledReason === 'fude-display-only')
-        ? l10n.t('rapid_inspector.option_accept.disabled_fude_display_only_flash')
-        : (disabledReason === 'osm-layer-off')
+      const label = (disabledReason === 'osm-layer-off')
         ? l10n.t('rapid_inspector.option_accept.disabled_osm_layer_off_flash')
         : l10n.t('rapid_inspector.option_accept.disabled_flash', { n: ACCEPT_FEATURES_LIMIT });
 
@@ -283,6 +271,11 @@ export class UiRapidInspector {
     // run upstream's auto-connect on accepted way endpoints (PR #1769).
     editor.perform(actionRapidAcceptFeature(datum.id, graph, { skipCascade, acceptedIDs, tree: editor.tree }));
 
+    // 筆は、受け入れで fude: のタグが外れる前に、年度を dataUsed に移す。
+    const dataUsed = (datum.__service__ === 'fude')
+      ? utilFudeDataUsed(datum.tags)
+      : (dataset?.dataUsed || [datasetID]);
+
     // In place of a string annotation, this introduces an "object-style"
     // annotation, where "type" and "description" are standard keys,
     // and there may be additional properties. Note that this will be
@@ -292,7 +285,7 @@ export class UiRapidInspector {
       description: l10n.t(annotationStringID),
       entityID: datum.id,
       entityIDs: acceptedIDs.length ? acceptedIDs.slice() : undefined,
-      dataUsed: dataset?.dataUsed || [datasetID]
+      dataUsed: dataUsed
     };
 
     editor.commit({ annotation: annotation, selectedIDs: [datum.id] });
@@ -863,7 +856,7 @@ export class UiRapidInspector {
     // ただし件数上限 ('limit') は 'accept' だけに効かせる仕様なので、
     // ここでは OSM レイヤー起因の理由だけを見る _osmLayerOffDisabled() を使う。
     const disabledReason = (d.key === 'accept') ? this.isAcceptFeatureDisabled()
-      : (d.key === 'accept_only_this') ? (this._fudeDisplayOnlyDisabled() || this._osmLayerOffDisabled())
+      : (d.key === 'accept_only_this') ? this._osmLayerOffDisabled()
       : null;
     const isDisabled = !!disabledReason;
 
@@ -922,10 +915,7 @@ export class UiRapidInspector {
     // localize tooltip
     let title, shortcut;
     if (d.key === 'accept') {
-      if (disabledReason === 'fude-display-only') {
-        title = l10n.t('rapid_inspector.option_accept.disabled_fude_display_only');
-        shortcut = '';
-      } else if (disabledReason === 'osm-layer-off') {
+      if (disabledReason === 'osm-layer-off') {
         title = l10n.t('rapid_inspector.option_accept.disabled_osm_layer_off');
         shortcut = '';
       } else if (isDisabled) {
@@ -936,10 +926,7 @@ export class UiRapidInspector {
         shortcut = l10n.t('shortcuts.command.accept_feature.key');
       }
     } else if (d.key === 'accept_only_this') {
-      if (disabledReason === 'fude-display-only') {
-        title = l10n.t('rapid_inspector.option_accept.disabled_fude_display_only');
-        shortcut = '';
-      } else if (disabledReason === 'osm-layer-off') {
+      if (disabledReason === 'osm-layer-off') {
         title = l10n.t('rapid_inspector.option_accept.disabled_osm_layer_off');
         shortcut = '';
       } else {

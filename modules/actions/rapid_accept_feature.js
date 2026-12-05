@@ -77,6 +77,10 @@ function removeMetadata(entity) {
     delete entity.tags.debug_way_id;
     delete entity.tags.import;
     delete entity.tags.dupe;
+    // 筆ポリゴンの内部のタグ（fude:polygon_uuid など）は OSM に送らない。
+    for (const k of Object.keys(entity.tags)) {
+        if (k.startsWith('fude:')) delete entity.tags[k];
+    }
 }
 
 
