@@ -189,6 +189,23 @@ describe('UiRapidInspector', () => {
       expect(committed.annotation.dataUsed).to.eql(['MAFF Fude Polygon']);
     });
 
+    it('unknown の筆の説明と flash は筆の文言を使う', () => {
+      overlap = 'unknown';
+      expect(inspector._osmLayerOffStringID(false)).to.eql('rapid_inspector.option_accept.disabled_fude_osm_layer_off');
+      expect(inspector._osmLayerOffStringID(true)).to.eql('rapid_inspector.option_accept.disabled_fude_osm_layer_off_flash');
+
+      const $wrap = d3.select('body').append('div').attr('class', 'flash-wrap');
+      inspector.acceptFeature(null, null);
+      expect($wrap.select('.flash-text').text()).to.eql('rapid_inspector.option_accept.disabled_fude_osm_layer_off_flash');
+      $wrap.remove();
+    });
+
+    it('Plateau の説明は従来の文言のまま', () => {
+      inspector.datum = { __service__: 'plateau' };
+      expect(inspector._osmLayerOffStringID(false)).to.eql('rapid_inspector.option_accept.disabled_osm_layer_off');
+      expect(inspector._osmLayerOffStringID(true)).to.eql('rapid_inspector.option_accept.disabled_osm_layer_off_flash');
+    });
+
     it('leaves the Plateau reasons unchanged', () => {
       inspector.context.services.plateau.isAddBlocked = () => true;
       inspector.datum = { __service__: 'plateau' };

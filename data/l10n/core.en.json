@@ -1440,7 +1440,9 @@
         "disabled": "To help improve OSM data quality, we only allow {n} AI features to be added in each mapping session. Please try to fix issues on your edits so far. You will be able to add more AI features after saving.",
         "disabled_flash": "To help improve OSM data quality, we only allow {n} AI Features to be added in each mapping session.",
         "disabled_osm_layer_off": "Plateau buildings cannot be added while the OpenStreetMap data layer is off, because existing buildings cannot be checked for duplicates. Press Shift+O to turn it back on.",
-        "disabled_osm_layer_off_flash": "Plateau buildings cannot be added while the OpenStreetMap data layer is off. Press Shift+O to turn it back on."
+        "disabled_osm_layer_off_flash": "Plateau buildings cannot be added while the OpenStreetMap data layer is off. Press Shift+O to turn it back on.",
+        "disabled_fude_osm_layer_off": "Fude polygons cannot be added while the OpenStreetMap data layer is off, because existing farmland cannot be checked for duplicates. Press Shift+O to turn it back on.",
+        "disabled_fude_osm_layer_off_flash": "Fude polygons cannot be added while the OpenStreetMap data layer is off. Press Shift+O to turn it back on."
       },
       "option_accept_entire_building": {
         "label": "Add Entire Feature",

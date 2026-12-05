@@ -198,6 +198,20 @@ export class UiRapidInspector {
 
 
   /**
+   * _osmLayerOffStringID
+   * 'osm-layer-off' の説明の文言 ID。筆と PLATEAU で文言が違う。
+   * @param  {boolean}  flash  true なら flash 用の短い文言
+   * @return {string}
+   */
+  _osmLayerOffStringID(flash) {
+    const base = this.datum?.__service__ === 'fude'
+      ? 'rapid_inspector.option_accept.disabled_fude_osm_layer_off'
+      : 'rapid_inspector.option_accept.disabled_osm_layer_off';
+    return flash ? `${base}_flash` : base;
+  }
+
+
+  /**
    * isAcceptFeatureDisabled
    * The "Add Feature" button is disabled for two reasons, checked in this order:
    *  - 'osm-layer-off': the OSM data layer is switched off, so a Plateau or Fude candidate
@@ -245,7 +259,7 @@ export class UiRapidInspector {
     const disabledReason = this.isAcceptFeatureDisabled();
     if (disabledReason) {
       const label = (disabledReason === 'osm-layer-off')
-        ? l10n.t('rapid_inspector.option_accept.disabled_osm_layer_off_flash')
+        ? l10n.t(this._osmLayerOffStringID(true))
         : l10n.t('rapid_inspector.option_accept.disabled_flash', { n: ACCEPT_FEATURES_LIMIT });
 
       const flash = uiFlash(context).duration(5000).label(label);
@@ -916,7 +930,7 @@ export class UiRapidInspector {
     let title, shortcut;
     if (d.key === 'accept') {
       if (disabledReason === 'osm-layer-off') {
-        title = l10n.t('rapid_inspector.option_accept.disabled_osm_layer_off');
+        title = l10n.t(this._osmLayerOffStringID(false));
         shortcut = '';
       } else if (isDisabled) {
         title = l10n.t('rapid_inspector.option_accept.disabled', { n: ACCEPT_FEATURES_LIMIT } );
@@ -927,7 +941,7 @@ export class UiRapidInspector {
       }
     } else if (d.key === 'accept_only_this') {
       if (disabledReason === 'osm-layer-off') {
-        title = l10n.t('rapid_inspector.option_accept.disabled_osm_layer_off');
+        title = l10n.t(this._osmLayerOffStringID(false));
         shortcut = '';
       } else {
         title = l10n.t('rapid_inspector.option_accept_only_this.tooltip');
