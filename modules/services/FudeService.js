@@ -632,8 +632,12 @@ export class FudeService extends AbstractSystem {
     const { base, head } = change;
     const entity = head ?? base;
 
-    if (entity.type === 'way' || entity.type === 'relation') {
+    if (entity.type === 'relation') {
       return utilFudeIsFarmland(head?.tags) || utilFudeIsFarmland(base?.tags);
+    }
+
+    if (entity.type === 'way') {
+      return this._isFarmlandWay([head, base], headGraph, baseGraph);
     }
 
     if (entity.type !== 'node') return false;
@@ -655,9 +659,32 @@ export class FudeService extends AbstractSystem {
 
     if (!parents.size) return false;
     for (const versions of parents.values()) {
-      if (!versions.some(way => utilFudeIsFarmland(way.tags))) return false;
+      if (!this._isFarmlandWay(versions, headGraph, baseGraph)) return false;
     }
     return true;
+  }
+
+
+  /**
+   * _isFarmlandWay
+   * 既存の農地の面の way か。
+   * way の変更の後か前のタグが農地であるか、農地の relation のメンバーであれば農地とみなす。
+   * タグの無い multipolygon の外環の way を、農地の面の一部として扱うためである。
+   * 親の relation は、変更の後と前のグラフの和集合で見る。
+   * 農地でない relation（経路など）のメンバーであることは、農地の根拠にしない。
+   * @param   {Array}  versions   同じ way の、変更の後と前の版（無い版は undefined）
+   * @param   {Graph}  headGraph  変更の後のグラフ
+   * @param   {Graph}  baseGraph  変更の前のグラフ
+   * @return  {boolean}
+   */
+  _isFarmlandWay(versions, headGraph, baseGraph) {
+    const ways = versions.filter(Boolean);
+    if (ways.some(way => utilFudeIsFarmland(way.tags))) return true;
+    if (!ways.length) return false;
+
+    const way = ways[0];
+    const relations = [...headGraph.parentRelations(way), ...baseGraph.parentRelations(way)];
+    return relations.some(relation => utilFudeIsFarmland(relation.tags));
   }
 
 

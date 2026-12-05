@@ -658,6 +658,45 @@ describe('FudeService', () => {
       expect(_service.hasMixedEdits()).to.be.false;
     });
 
+    // 農地の multipolygon r1 の外環 w5（タグなし）と、経路の relation r2 のメンバー w6（タグなし）
+    function relationBase() {
+      return new Rapid.Graph([
+        Rapid.osmNode({ id: 'n1', loc: [137.30, 36.73] }),
+        Rapid.osmNode({ id: 'n2', loc: [137.31, 36.73] }),
+        Rapid.osmNode({ id: 'n3', loc: [137.31, 36.74] }),
+        Rapid.osmNode({ id: 'n4', loc: [137.32, 36.74] }),
+        Rapid.osmNode({ id: 'n5', loc: [137.33, 36.74] }),
+        Rapid.osmWay({ id: 'w5', nodes: ['n1', 'n2', 'n3', 'n1'] }),
+        Rapid.osmWay({ id: 'w6', nodes: ['n4', 'n5'] }),
+        Rapid.osmRelation({ id: 'r1', tags: { type: 'multipolygon', landuse: 'farmland' }, members: [{ id: 'w5', type: 'way', role: 'outer' }] }),
+        Rapid.osmRelation({ id: 'r2', tags: { type: 'route', route: 'hiking' }, members: [{ id: 'w6', type: 'way', role: '' }] })
+      ]);
+    }
+
+    it('農地の multipolygon の、タグの無い外環の way の変更は false', () => {
+      const base = relationBase();
+      let head = addFude(base);
+      head = head.replace(base.entity('w5').update({ nodes: ['n1', 'n2', 'n3', 'n4', 'n1'] }));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.false;
+    });
+
+    it('農地の multipolygon の、タグの無い外環の点を動かしても false', () => {
+      const base = relationBase();
+      let head = addFude(base);
+      head = head.replace(base.entity('n2').move([137.311, 36.731]));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.false;
+    });
+
+    it('タグの無い way でも、農地でない relation のメンバーなら true', () => {
+      const base = relationBase();
+      let head = addFude(base);
+      head = head.replace(base.entity('w6').update({ nodes: ['n4', 'n5', 'n3'] }));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.true;
+    });
+
     it('筆を含まない編集では、何が混ざっていても false', () => {
       const base = osmBase();
       let head = base.replace(base.entity('w3').update({ tags: { building: 'house' } }));
