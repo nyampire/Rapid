@@ -10,7 +10,10 @@ import { uiChangesetEditor } from './changeset_editor.js';
 import { uiSectionChanges } from './sections/changes.js';
 import { uiCommitWarnings } from './commit_warnings.js';
 import { uiSectionRawTagEditor } from './sections/raw_tag_editor.js';
-import { utilApplyPlateauSourceTags, utilClearPlateauSourceRef, utilDetect, utilRebind } from '../util/index.js';
+import {
+  utilApplyFudeSourceTags, utilApplyPlateauSourceTags, utilClearFudeSourceTags, utilClearPlateauSourceRef,
+  utilDetect, utilFudeYearsUsed, utilRebind
+} from '../util/index.js';
 import { PLATEAU_SOURCE, PLATEAU_TOOL_SOURCE } from '../util/plateau_changeset_tags.js';
 
 
@@ -279,6 +282,14 @@ export function uiCommit(context) {
       utilApplyPlateauSourceTags(sources, tags);
     } else {
       utilClearPlateauSourceRef(tags);
+    }
+
+    // 筆ポリゴンを使ったときは、年度ごとの出典を付ける。取り消したときは外す。
+    const fude = utilFudeYearsUsed(used.data);
+    if (fude.used) {
+      utilApplyFudeSourceTags(sources, tags, fude.years);
+    } else {
+      utilClearFudeSourceTags(sources, tags);
     }
     if (setDataUsed) {
       tags.data_used = setDataUsed;
@@ -608,6 +619,9 @@ export function uiCommit(context) {
 
     if (errors.length) {
       return l10n.t('commit.outstanding_errors_message', { count: errors.length });
+
+    } else if (context.services.fude?.hasMixedEdits?.()) {
+      return l10n.t('commit.fude_mixed_message');
 
     } else {
       const comment = uploader.changeset?.tags?.comment ?? '';

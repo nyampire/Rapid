@@ -629,6 +629,7 @@ en:
     created: Created
     outstanding_errors_message: "Please resolve all errors first. {count} remaining."
     comment_needed_message: Please add a changeset comment first.
+    fude_mixed_message: Fude polygon edits must be uploaded in their own changeset. Undo either the Fude polygons or the other edits before uploading.
     about_changeset_comments: About changeset comments
     about_changeset_comments_link: //wiki.openstreetmap.org/wiki/Good_changeset_comments
     google_warning: "You mentioned Google in this comment: remember that copying from Google Maps is strictly forbidden."

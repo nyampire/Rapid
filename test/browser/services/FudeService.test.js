@@ -4,10 +4,14 @@ describe('FudeService', () => {
   class MockEditSystem {
     constructor() {
       this._graph = new Rapid.Graph();
+      this._baseGraph = new Rapid.Graph();
+      this._difference = null;
       this._entities = [];
       this._listeners = new Map();   // Map(eventName -> Array(callback))
     }
     get staging() { return { graph: this._graph }; }
+    get base() { return { graph: this._baseGraph }; }
+    difference() { return this._difference; }
     intersects() { return this._entities; }
     on(eventName, callback) {
       if (!this._listeners.has(eventName)) this._listeners.set(eventName, []);
@@ -535,6 +539,154 @@ describe('FudeService', () => {
       expect(_service.overlapOf(FUDE_ID)).to.eql('none');
       await _service.resetAsync();
       expect(_service.overlapOf(FUDE_ID)).to.be.undefined;
+    });
+  });
+
+
+  describe('#hasMixedEdits', () => {
+    const FUDE_WAY = 'w-10000000000001';
+    const FUDE_NODES = ['n-100000000000010000', 'n-100000000000010001', 'n-100000000000010002', 'n-100000000000010003'];
+    const FARM_TAGS = { landuse: 'farmland', farmland: 'paddy' };
+
+    // 筆の way と点を作る（受け入れのあとの形。fude: のタグは無い）
+    function fudeEntities() {
+      const nodes = FUDE_NODES.map((id, i) => Rapid.osmNode({ id: id, loc: [137.309 + (i % 2) * 0.0005, 36.732 + Math.floor(i / 2) * 0.0004] }));
+      const way = Rapid.osmWay({ id: FUDE_WAY, nodes: [...FUDE_NODES, FUDE_NODES[0]], tags: FARM_TAGS });
+      return [...nodes, way];
+    }
+
+    // 既存の OSM のデータ: 農地の面 w1 と道路 w2。点 n2 を両方が共有する
+    function osmBase() {
+      return new Rapid.Graph([
+        Rapid.osmNode({ id: 'n1', loc: [137.30, 36.73] }),
+        Rapid.osmNode({ id: 'n2', loc: [137.31, 36.73] }),
+        Rapid.osmNode({ id: 'n3', loc: [137.31, 36.74] }),
+        Rapid.osmNode({ id: 'n4', loc: [137.32, 36.74] }),
+        Rapid.osmWay({ id: 'w1', nodes: ['n1', 'n2', 'n3', 'n1'], tags: { landuse: 'farmland' } }),
+        Rapid.osmWay({ id: 'w2', nodes: ['n2', 'n4'], tags: { highway: 'residential' } }),
+        Rapid.osmWay({ id: 'w3', nodes: ['n3', 'n4'], tags: { building: 'yes' } })
+      ]);
+    }
+
+    function setEdits(base, head) {
+      const editor = _service.context.systems.editor;
+      editor._baseGraph = base;
+      editor._graph = head;
+      editor._difference = new Rapid.Difference(base, head);
+    }
+
+    function addFude(graph) {
+      return fudeEntities().reduce((g, e) => g.replace(e), graph);
+    }
+
+    it('筆だけの編集では false', () => {
+      const base = osmBase();
+      setEdits(base, addFude(base));
+      expect(_service.hasMixedEdits()).to.be.false;
+    });
+
+    it('筆と既存の農地の面の変更だけなら false', () => {
+      const base = osmBase();
+      let head = addFude(base);
+      head = head.replace(base.entity('w1').update({ tags: { landuse: 'meadow' } }));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.false;
+    });
+
+    it('筆に新しく足した点（小さな負の ID、タグなし）は false', () => {
+      const base = osmBase();
+      let head = addFude(base);
+      const added = Rapid.osmNode({ id: 'n-1', loc: [137.3092, 36.7319] });
+      const way = head.entity(FUDE_WAY);
+      head = head.replace(added).replace(way.addNode(added.id, 1));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.false;
+    });
+
+    it('筆と建物の編集が混ざれば true', () => {
+      const base = osmBase();
+      let head = addFude(base);
+      head = head.replace(base.entity('w3').update({ tags: { building: 'house' } }));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.true;
+    });
+
+    it('筆とタグ付きの点の作成が混ざれば true', () => {
+      const base = osmBase();
+      let head = addFude(base);
+      head = head.replace(Rapid.osmNode({ id: 'n-1', loc: [137.33, 36.75], tags: { amenity: 'bench' } }));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.true;
+    });
+
+    it('筆と、親の無いタグなしの点の作成が混ざれば true', () => {
+      const base = osmBase();
+      let head = addFude(base);
+      head = head.replace(Rapid.osmNode({ id: 'n-1', loc: [137.33, 36.75] }));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.true;
+    });
+
+    it('農地の面だけに属する点を動かすのは false', () => {
+      const base = osmBase();
+      let head = addFude(base);
+      head = head.replace(base.entity('n1').move([137.301, 36.731]));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.false;
+    });
+
+    it('農地と道路が共有する点を動かせば true', () => {
+      const base = osmBase();
+      let head = addFude(base);
+      head = head.replace(base.entity('n2').move([137.311, 36.731]));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.true;
+    });
+
+    it('農地の面から点を消すのは false（変更の前のグラフの親を見る）', () => {
+      const base = new Rapid.Graph([
+        Rapid.osmNode({ id: 'n1', loc: [137.30, 36.73] }),
+        Rapid.osmNode({ id: 'n2', loc: [137.31, 36.73] }),
+        Rapid.osmNode({ id: 'n3', loc: [137.31, 36.74] }),
+        Rapid.osmNode({ id: 'n4', loc: [137.30, 36.74] }),
+        Rapid.osmWay({ id: 'w1', nodes: ['n1', 'n2', 'n3', 'n4', 'n1'], tags: { landuse: 'farmland' } })
+      ]);
+      let head = addFude(base);
+      head = head.replace(base.entity('w1').update({ nodes: ['n1', 'n2', 'n4', 'n1'] }));
+      head = head.remove(base.entity('n3'));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.false;
+    });
+
+    it('筆を含まない編集では、何が混ざっていても false', () => {
+      const base = osmBase();
+      let head = base.replace(base.entity('w3').update({ tags: { building: 'house' } }));
+      head = head.replace(Rapid.osmNode({ id: 'n-1', loc: [137.33, 36.75], tags: { amenity: 'bench' } }));
+      head = head.replace(base.entity('n2').move([137.311, 36.731]));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.false;
+    });
+
+    it('小さな負の ID の農地の way の作成は筆とみなさない', () => {
+      const base = osmBase();
+      let head = base.replace(Rapid.osmWay({ id: 'w-1', nodes: ['n1', 'n3', 'n4', 'n1'], tags: FARM_TAGS }));
+      head = head.replace(base.entity('w3').update({ tags: { building: 'house' } }));
+      setEdits(base, head);
+      expect(_service.hasMixedEdits()).to.be.false;
+    });
+
+    it('差分が読めないときは false を返し、例外を出さない', () => {
+      const editor = _service.context.systems.editor;
+      editor._difference = null;
+      expect(_service.hasMixedEdits()).to.be.false;
+
+      editor._difference = { changes: 'broken' };
+      expect(() => _service.hasMixedEdits()).not.to.throw();
+      expect(_service.hasMixedEdits()).to.be.false;
+
+      editor.difference = () => { throw new Error('boom'); };
+      expect(() => _service.hasMixedEdits()).not.to.throw();
+      expect(_service.hasMixedEdits()).to.be.false;
     });
   });
 

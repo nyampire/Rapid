@@ -28,6 +28,12 @@ const MAX_MERCATOR_LAT = 85.0511287798066;
 // 座標が壊れている。待っても状態が変わらないので、隠さずに判定へ進める。
 const MAX_TILES_PER_FUDE = 64;
 
+/**
+ * 筆の way の OSM の ID の範囲。窓口の way の ID は `-(10^13)` 以下である。
+ * 窓口 (nyampire/rapid_plateau_api) の `FUDE_WAY_ID_OFFSET` と同じ値。
+ */
+export const FUDE_WAY_ID_OFFSET = 10 ** 13;
+
 
 /**
  * `FudeService`
@@ -556,6 +562,102 @@ export class FudeService extends AbstractSystem {
     } catch (e) {
       return true;
     }
+  }
+
+
+  /**
+   * hasMixedEdits
+   * 編集に筆の way の作成があり、かつ筆と一緒に送ってよくない編集があるかどうか。
+   *
+   * 一緒に送ってよいのは、次のどれかに当たる地物の作成、変更、削除である。
+   * - way と relation: 変更の前か後のタグが農地。
+   * - node: 変更の前と後のどちらにもタグが無く、変更の後と前のグラフの親の way を合わせて
+   *   1 本以上あり、親の way がすべて、変更の前か後のタグで農地。
+   *
+   * 差分の形は上流のファイルの持ち物なので、読めないときは false を返す。
+   * 送信を止めるのは、確かに混ざっているときだけにするためである。
+   * @return {boolean}  混ざっていれば true
+   */
+  hasMixedEdits() {
+    try {
+      const editor = this.context.systems.editor;
+      const difference = editor?.difference?.();
+      const changes = difference?.changes;
+      if (!(changes instanceof Map)) return false;
+
+      let hasFude = false;
+      for (const change of changes.values()) {
+        if (!change?.base && change?.head?.type === 'way' && this._isFudeWayID(change.head.id)) {
+          hasFude = true;
+          break;
+        }
+      }
+      if (!hasFude) return false;
+
+      const headGraph = editor.staging?.graph;
+      const baseGraph = editor.base?.graph;
+      if (!headGraph || !baseGraph) return false;
+
+      for (const change of changes.values()) {
+        if (!this._canUploadWithFude(change, headGraph, baseGraph)) return true;
+      }
+      return false;
+    } catch (e) {
+      return false;
+    }
+  }
+
+
+  /**
+   * _isFudeWayID
+   * 筆の窓口の ID の範囲の way か。
+   * @param   {string}  entityID  例: 'w-10000000000001'
+   * @return  {boolean}
+   */
+  _isFudeWayID(entityID) {
+    const osmID = Number(osmEntity.id.toOSM(entityID));
+    return Number.isFinite(osmID) && osmID <= -FUDE_WAY_ID_OFFSET;
+  }
+
+
+  /**
+   * _canUploadWithFude
+   * 差分の 1 件が、筆と一緒に送ってよい編集か。
+   * @param   {Object}  change     `{ base, head }`
+   * @param   {Graph}   headGraph  変更の後のグラフ
+   * @param   {Graph}   baseGraph  変更の前のグラフ
+   * @return  {boolean}
+   */
+  _canUploadWithFude(change, headGraph, baseGraph) {
+    const { base, head } = change;
+    const entity = head ?? base;
+
+    if (entity.type === 'way' || entity.type === 'relation') {
+      return utilFudeIsFarmland(head?.tags) || utilFudeIsFarmland(base?.tags);
+    }
+
+    if (entity.type !== 'node') return false;
+
+    const hasTags = e => !!e && Object.keys(e.tags ?? {}).length > 0;
+    if (hasTags(base) || hasTags(head)) return false;
+
+    // 親の way の id ごとに、変更の後と前の版を集める
+    const parents = new Map();   // Map(wayID -> Array(way))
+    const collect = (graph, node) => {
+      if (!node) return;
+      for (const way of graph.parentWays(node)) {
+        if (!parents.has(way.id)) parents.set(way.id, []);
+        parents.get(way.id).push(way);
+      }
+    };
+    collect(headGraph, head ?? base);
+    collect(baseGraph, base ?? head);
+
+    if (!parents.size) return false;
+    for (const versions of parents.values()) {
+      if (!versions.some(way => utilFudeIsFarmland(way.tags))) return false;
+    }
+    return true;
   }
 
 

@@ -633,6 +633,7 @@
       "cancel": "キャンセル",
       "changes": "変更",
       "comment_needed_message": "まず変更セットのコメントを追加してください。",
+      "fude_mixed_message": "筆を含む編集は、ほかの編集と別の changeset で送ります。筆か、ほかの編集のどちらかを取り消してから送ってください。",
       "created": "作成した地物",
       "deleted": "削除した地物",
       "download_changes": "osmChangeファイルをダウンロード",
