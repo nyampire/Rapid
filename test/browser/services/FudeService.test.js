@@ -715,6 +715,8 @@ describe('FudeService', () => {
     });
 
     it('差分が読めないときは false を返し、例外を出さない', () => {
+      const warnings = [];
+      console.warn = (...args) => warnings.push(args);   // eslint-disable-line no-console
       const editor = _service.context.systems.editor;
       editor._difference = null;
       expect(_service.hasMixedEdits()).to.be.false;
@@ -726,9 +728,56 @@ describe('FudeService', () => {
       editor.difference = () => { throw new Error('boom'); };
       expect(() => _service.hasMixedEdits()).not.to.throw();
       expect(_service.hasMixedEdits()).to.be.false;
+      expect(warnings.length).to.be.greaterThan(0);
     });
   });
 
+
+  describe('#hasFudeEdits', () => {
+    const FUDE_WAY = 'w-10000000000001';
+    const FUDE_NODES = ['n-100000000000010000', 'n-100000000000010001', 'n-100000000000010002'];
+
+    function fudeEntities() {
+      const nodes = FUDE_NODES.map((id, i) => Rapid.osmNode({ id: id, loc: [137.309 + i * 0.0005, 36.732 + (i % 2) * 0.0004] }));
+      const way = Rapid.osmWay({ id: FUDE_WAY, nodes: [...FUDE_NODES, FUDE_NODES[0]], tags: { landuse: 'farmland' } });
+      return [...nodes, way];
+    }
+
+    function setEdits(base, head) {
+      const editor = _service.context.systems.editor;
+      editor._baseGraph = base;
+      editor._graph = head;
+      editor._difference = new Rapid.Difference(base, head);
+    }
+
+    it('筆の way を作れば true', () => {
+      const base = new Rapid.Graph();
+      setEdits(base, fudeEntities().reduce((g, e) => g.replace(e), base));
+      expect(_service.hasFudeEdits()).to.be.true;
+    });
+
+    it('筆を作ってから消せば false', () => {
+      const base = new Rapid.Graph();
+      const entities = fudeEntities();
+      let head = entities.reduce((g, e) => g.replace(e), base);
+      head = entities.reduce((g, e) => g.remove(e), head);
+      setEdits(base, head);
+      expect(_service.hasFudeEdits()).to.be.false;
+    });
+
+    it('小さな負の ID の農地の way だけなら false', () => {
+      const base = new Rapid.Graph();
+      const nodes = ['n-1', 'n-2', 'n-3'].map((id, i) => Rapid.osmNode({ id: id, loc: [137.30 + i * 0.001, 36.73 + (i % 2) * 0.001] }));
+      const way = Rapid.osmWay({ id: 'w-1', nodes: ['n-1', 'n-2', 'n-3', 'n-1'], tags: { landuse: 'farmland' } });
+      setEdits(base, [...nodes, way].reduce((g, e) => g.replace(e), base));
+      expect(_service.hasFudeEdits()).to.be.false;
+    });
+
+    it('差分が読めないときは false', () => {
+      _service.context.systems.editor._difference = null;
+      expect(_service.hasFudeEdits()).to.be.false;
+    });
+  });
 
   describe('#resetAsync', () => {
     it('clears the loaded graph', async () => {

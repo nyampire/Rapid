@@ -52,6 +52,24 @@ export function utilFudeYearsUsed(dataUsed) {
 
 
 /**
+ * utilFudeRemoveDataUsed
+ * data_used の値から、筆の値（年度なしと年度つき）を除く。
+ * 差分に筆が無いのに annotation だけが残っているときに使う。
+ * @param  {Iterable<string>} values
+ * @return {string[]}
+ */
+export function utilFudeRemoveDataUsed(values) {
+  const result = [];
+  for (const value of values || []) {
+    if (value === FUDE_DATA_USED) continue;
+    if (typeof value === 'string' && value.startsWith(FUDE_DATA_USED + ' ')) continue;
+    result.push(value);
+  }
+  return result;
+}
+
+
+/**
  * utilApplyFudeSourceTags
  * sources から前に入れた筆の値を除いてから、年度ごとの値を足す。
  * source_ref が空のときだけ FUDE_SOURCE_REF を入れる。コミット画面は描画のたびに呼ぶ。

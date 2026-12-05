@@ -12,7 +12,7 @@ import { uiCommitWarnings } from './commit_warnings.js';
 import { uiSectionRawTagEditor } from './sections/raw_tag_editor.js';
 import {
   utilApplyFudeSourceTags, utilApplyPlateauSourceTags, utilClearFudeSourceTags, utilClearPlateauSourceRef,
-  utilDetect, utilFudeYearsUsed, utilRebind
+  utilDetect, utilFudeRemoveDataUsed, utilFudeYearsUsed, utilRebind
 } from '../util/index.js';
 import { PLATEAU_SOURCE, PLATEAU_TOOL_SOURCE } from '../util/plateau_changeset_tags.js';
 
@@ -275,11 +275,15 @@ export function uiCommit(context) {
       setDataUsed = context.cleanTagValue(Array.from(used.data).filter(Boolean).join(';'));
     }
 
-    // 筆ポリゴンを取り消したときは、PLATEAU の値を入れる前に筆の出典を外す。
+    // 筆ポリゴンを使ったとみなすのは、差分に筆の way がまだあるときだけにする。
+    // 筆を消しても annotation の dataUsed は残るため。
+    // 使っていなければ、PLATEAU の値を入れる前に筆の出典を外す。
     // 筆の source_ref が残っていると、PLATEAU の source_ref が入らないため。
     const fude = utilFudeYearsUsed(used.data);
-    if (!fude.used) {
+    const usedFude = fude.used && !!context.services.fude?.hasFudeEdits?.();
+    if (!usedFude) {
       utilClearFudeSourceTags(sources, tags);
+      setDataUsed = context.cleanTagValue(utilFudeRemoveDataUsed(used.data).filter(Boolean).join(';'));
     }
 
     // Record the data origin and the tool when Plateau buildings data is used.
@@ -292,7 +296,7 @@ export function uiCommit(context) {
     }
 
     // 筆ポリゴンを使ったときは、年度ごとの出典を付ける。
-    if (fude.used) {
+    if (usedFude) {
       utilApplyFudeSourceTags(sources, tags, fude.years);
     }
 

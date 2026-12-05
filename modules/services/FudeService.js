@@ -581,18 +581,12 @@ export class FudeService extends AbstractSystem {
   hasMixedEdits() {
     try {
       const editor = this.context.systems.editor;
-      const difference = editor?.difference?.();
-      const changes = difference?.changes;
-      if (!(changes instanceof Map)) return false;
-
-      let hasFude = false;
-      for (const change of changes.values()) {
-        if (!change?.base && change?.head?.type === 'way' && this._isFudeWayID(change.head.id)) {
-          hasFude = true;
-          break;
-        }
+      const changes = editor?.difference?.()?.changes;
+      if (!(changes instanceof Map)) {
+        console.warn('FudeService.hasMixedEdits: could not read the edit difference');  // eslint-disable-line no-console
+        return false;
       }
-      if (!hasFude) return false;
+      if (!this.hasFudeEdits()) return false;
 
       const headGraph = editor.staging?.graph;
       const baseGraph = editor.base?.graph;
@@ -600,6 +594,30 @@ export class FudeService extends AbstractSystem {
 
       for (const change of changes.values()) {
         if (!this._canUploadWithFude(change, headGraph, baseGraph)) return true;
+      }
+      return false;
+    } catch (e) {
+      console.warn('FudeService.hasMixedEdits: failed to check the edits', e);  // eslint-disable-line no-console
+      return false;
+    }
+  }
+
+
+  /**
+   * hasFudeEdits
+   * 編集の差分に、筆の way の作成があるかどうか。
+   * 筆の way は、OSM の ID が `-(10^13)` 以下の way である。
+   * 筆を追加したあとに消した場合は、差分に残らないので false になる。
+   * 差分が読めないときは false を返す。
+   * @return {boolean}  筆の way の作成があれば true
+   */
+  hasFudeEdits() {
+    try {
+      const changes = this.context.systems.editor?.difference?.()?.changes;
+      if (!(changes instanceof Map)) return false;
+
+      for (const change of changes.values()) {
+        if (!change?.base && change?.head?.type === 'way' && this._isFudeWayID(change.head.id)) return true;
       }
       return false;
     } catch (e) {

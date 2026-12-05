@@ -83,3 +83,42 @@ describe('筆と PLATEAU の出典の順序', () => {
     expect([...sources].some(v => v.startsWith(Rapid.FUDE_SOURCE))).to.be.false;
   });
 });
+
+describe('utilFudeRemoveDataUsed', () => {
+  it('筆の値（年度なしと年度つき）だけを除く', () => {
+    const values = ['esri', 'MAFF Fude Polygon 2026', 'MAFF Fude Polygon', 'MLIT_PLATEAU', 'MAFF Fude Polygonal'];
+    expect(Rapid.utilFudeRemoveDataUsed(values)).to.eql(['esri', 'MLIT_PLATEAU', 'MAFF Fude Polygonal']);
+  });
+  it('Set を受け取り、空なら空の配列を返す', () => {
+    expect(Rapid.utilFudeRemoveDataUsed(new Set(['MAFF Fude Polygon 2025']))).to.eql([]);
+    expect(Rapid.utilFudeRemoveDataUsed(undefined)).to.eql([]);
+  });
+});
+
+describe('差分に筆が無いときの出典', () => {
+  it('年度の記録だけが残っていても、筆の source と source_ref と data_used を付けない', () => {
+    // 筆を追加して一度送信の画面を開き、そのあと筆を Delete で消して PLATEAU を編集した状態
+    const dataUsed = new Set(['MLIT_PLATEAU', 'MAFF Fude Polygon 2026']);
+    const sources = new Set(['MAFF japan, Fude dataset 2026']);
+    const tags = { source_ref: Rapid.FUDE_SOURCE_REF };
+    const hasFudeEdits = false;
+
+    // commit.js の updateSessionChangesetTags と同じ順
+    const fude = Rapid.utilFudeYearsUsed(dataUsed);
+    const usedFude = fude.used && hasFudeEdits;
+    let dataUsedValue = [...dataUsed].join(';');
+    if (!usedFude) {
+      Rapid.utilClearFudeSourceTags(sources, tags);
+      dataUsedValue = Rapid.utilFudeRemoveDataUsed(dataUsed).join(';');
+    }
+    Rapid.utilApplyPlateauSourceTags(sources, tags);
+    if (usedFude) {
+      Rapid.utilApplyFudeSourceTags(sources, tags, fude.years);
+    }
+
+    expect(fude.used).to.be.true;
+    expect([...sources].some(v => v.startsWith(Rapid.FUDE_SOURCE))).to.be.false;
+    expect(tags.source_ref).not.to.equal(Rapid.FUDE_SOURCE_REF);
+    expect(dataUsedValue).to.equal('MLIT_PLATEAU');
+  });
+});
