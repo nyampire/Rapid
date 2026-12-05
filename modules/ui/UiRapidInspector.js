@@ -12,6 +12,7 @@ import { utilNearestPlateauCandidate } from '../util/plateau_nearest_candidate.j
 import { utilPlateauCandidates } from '../util/plateau_candidates.js';
 import { utilBuildingRelationInfo } from '../util/building_relation.js';
 import { uiPlateauHeightWarning } from './plateau_height_warning.js';
+import { uiFudeOverlapNotice } from './fude_overlap_notice.js';
 import { utilPlateauHeightWarningMessages } from '../util/plateau_height_warning.js';
 
 const ACCEPT_FEATURES_LIMIT = 50;
@@ -61,6 +62,7 @@ export class UiRapidInspector {
     this.renderFeatureInfo = this.renderFeatureInfo.bind(this);
     this.renderTagInfo = this.renderTagInfo.bind(this);
     this.renderHeightWarning = this.renderHeightWarning.bind(this);
+    this.renderFudeOverlap = this.renderFudeOverlap.bind(this);
     this.renderChoices = this.renderChoices.bind(this);
     this.renderChoice = this.renderChoice.bind(this);
     this.renderNotice = this.renderNotice.bind(this);
@@ -164,6 +166,7 @@ export class UiRapidInspector {
     $inspector.selectAll('.body')
       .call(this.renderFeatureInfo)
       .call(this.renderHeightWarning)
+      .call(this.renderFudeOverlap)
       .call(this.renderTagInfo)
       .call(this.renderChoices)
       .call(this.renderNextCandidate)
@@ -592,6 +595,24 @@ export class UiRapidInspector {
     const messages = utilPlateauHeightWarningMessages(datum, graph, l10n);
 
     uiPlateauHeightWarning($selection, messages, l10n, '.tag-info');
+  }
+
+
+  /**
+   * renderFudeOverlap
+   * 筆ポリゴンが OSM の農地と重なっているとき、タグ一覧の上に説明を出す。
+   * 筆以外のときは何も描かない。
+   * @param {d3-selection} $selection - 描く先
+   */
+  renderFudeOverlap($selection) {
+    const datum = this.datum;
+    const context = this.context;
+    const l10n = context.systems.l10n;
+
+    const isFude = datum?.__service__ === 'fude';
+    const kind = isFude ? context.services.fude?.overlapOf?.(datum.id) : null;
+
+    uiFudeOverlapNotice($selection, kind, l10n, '.tag-info');
   }
 
 

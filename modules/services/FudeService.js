@@ -1,10 +1,10 @@
-import { Tiler } from '@rapid-sdk/math';
+import { Extent, Tiler, geomPolygonContainsPolygon, geomPolygonIntersectsPolygon } from '@rapid-sdk/math';
 import { utilStringQs } from '@rapid-sdk/util';
 
 import { AbstractSystem } from '../core/AbstractSystem.js';
 import { Graph, Tree, RapidDataset } from '../core/lib/index.js';
-import { osmEntity, osmNode, osmWay } from '../osm/index.js';
-import { utilFetchResponse } from '../util/index.js';
+import { osmEntity, osmJoinWays, osmNode, osmWay } from '../osm/index.js';
+import { utilFetchResponse, utilFudeIsFarmland, utilFudeFarmland, utilFudeClassify } from '../util/index.js';
 
 
 const FUDE_API_URL = 'https://rapid.nyampire.info/api/mapwithai/fude';  // Production: nyampire/rapid_plateau_api
@@ -21,6 +21,12 @@ const FUDE_LIMIT = 2000;
  * `PLATEAU_BUILDINGS_MINZOOM` と同じく、緯度の補正でずれないためである。
  */
 export const FUDE_MINZOOM = 16;
+
+const MAX_MERCATOR_LAT = 85.0511287798066;
+
+// 1 枚の筆を覆うタイルの数の上限。これを超えるのは筆としてありえない大きさで、
+// 座標が壊れている。待っても状態が変わらないので、隠さずに判定へ進める。
+const MAX_TILES_PER_FUDE = 64;
 
 
 /**
@@ -49,6 +55,11 @@ export class FudeService extends AbstractSystem {
 
     // 上限で切られた応答の警告は、サービスごとに 1 回だけ出す。
     this._truncationWarned = false;
+
+    // 重なりの判定の結果。Map(筆の way の id -> 'hidden'|'large'|'partial'|'none'|'unknown')
+    this._overlap = new Map();
+    // 直前の判定のとき、OSM のレイヤーが消えていたか。切り替わったら記憶を消す。
+    this._osmWasOff = false;
   }
 
 
@@ -64,7 +75,19 @@ export class FudeService extends AbstractSystem {
    * startAsync
    */
   startAsync() {
+    if (this._started) return Promise.resolve();
     this._started = true;
+
+    // OSM のデータが入ったときと、農地を含む編集が確定したときに、判定をやり直す。
+    const editor = this.context.systems.editor;
+    if (editor) {
+      editor.on('merge', () => this._invalidateOverlapCache());
+      editor.on('stablechange', difference => {
+        if (!this._differenceTouchesFarmland(difference)) return;
+        this._invalidateOverlapCache();
+      });
+    }
+
     return Promise.resolve();
   }
 
@@ -73,6 +96,8 @@ export class FudeService extends AbstractSystem {
    * resetAsync
    */
   resetAsync() {
+    this._overlap.clear();
+
     for (const handle of this._deferred) {
       window.cancelIdleCallback(handle);
       this._deferred.delete(handle);
@@ -221,7 +246,325 @@ export class FudeService extends AbstractSystem {
     if (!ds || !ds.tree || !ds.graph) return [];
 
     const extent = this.context.viewport.visibleExtent();
-    return ds.tree.intersects(extent, ds.graph);
+    const entities = ds.tree.intersects(extent, ds.graph);
+    return this._applyOverlap(entities, ds.graph);
+  }
+
+
+  /**
+   * overlapOf
+   * 直前の `getData()` で決めた、筆と既存の農地の重なりの種類を返す。
+   * @param   {string}  entityID  筆の way の id
+   * @return  {'hidden'|'large'|'partial'|'none'|'unknown'|undefined}  まだ判定していない筆では undefined
+   */
+  overlapOf(entityID) {
+    return this._overlap.get(entityID);
+  }
+
+
+  /**
+   * _applyOverlap
+   * 既存の OSM の農地と重なる筆を外し、判定の結果を覚える。
+   *
+   * - OSM のレイヤーが消えているときは判定の材料が無い。全部の筆を出し、結果を 'unknown' とする。
+   *   筆を見るだけの使い方を止めないためである。
+   * - 筆を覆う OSM のタイルが読み込まれていないときは、その筆を出さない。
+   *   読み込みの前に出すと、あとで隠れる筆が一瞬見えるため。
+   * - 閉じていない way は描かれないので、判定せずに残す。
+   * - ノードは外さない。
+   *
+   * @param   {Array}  entities
+   * @param   {Graph}  fudeGraph
+   * @return  {Array}  絞り込んだ entities
+   */
+  _applyOverlap(entities, fudeGraph) {
+    const off = this._osmLayerOff();
+    if (off !== this._osmWasOff) {
+      this._osmWasOff = off;
+      this._invalidateOverlapCache();
+    }
+
+    const closedWays = entities.filter(e => e.type === 'way' && e.isClosed());
+
+    if (off) {
+      for (const way of closedWays) this._overlap.set(way.id, 'unknown');
+      return entities;
+    }
+
+    const osmGraph = this.context.systems.editor?.staging?.graph;
+    if (!osmGraph) {
+      for (const way of closedWays) this._overlap.set(way.id, 'unknown');
+      return entities;
+    }
+
+    // 取得済みの一覧は OsmService の持ち物で、上流を取り込んだときに形が変わりうる。
+    // 読めないときは、全部の筆を判定に進める。
+    const loaded = this.context.services?.osm?._tileCache?.loaded;
+    const tilesKnown = (loaded instanceof Set);
+
+    const hide = new Set();
+    const pending = [];   // 判定する筆
+
+    for (const way of closedWays) {
+      if (this._overlap.has(way.id)) continue;
+
+      if (tilesKnown) {
+        let ids = null;
+        try {
+          ids = this._osmTileIDsCovering(way.extent(fudeGraph));
+        } catch (e) {
+          ids = null;   // メンバーの node が graph に無い way など
+        }
+        if (ids && !ids.every(id => loaded.has(id))) {
+          hide.add(way.id);   // 材料がそろっていない。結果は覚えない
+          continue;
+        }
+      }
+      pending.push(way);
+    }
+
+    if (pending.length) {
+      // 判定する筆の範囲に入る農地を、1 回だけ集める。
+      let extent = null;
+      for (const way of pending) {
+        try {
+          const e = way.extent(fudeGraph);
+          extent = extent ? extent.extend(e) : new Extent(e.min, e.max);
+        } catch (err) {
+          // 範囲が取れない筆は、範囲に足さない
+        }
+      }
+      const farmlands = extent ? this._farmlandsInView(extent, osmGraph) : [];
+
+      for (const way of pending) {
+        let result = 'none';
+        try {
+          const ring = way.nodes.map(nodeID => fudeGraph.entity(nodeID).loc);
+          if (ring.length >= 4) result = utilFudeClassify(ring, farmlands);
+        } catch (err) {
+          result = 'none';   // node が足りない筆は、隠す根拠が無い
+        }
+        this._overlap.set(way.id, result);
+      }
+    }
+
+    return entities.filter(entity => {
+      if (entity.type !== 'way') return true;
+      if (hide.has(entity.id)) return false;
+      return this._overlap.get(entity.id) !== 'hidden';
+    });
+  }
+
+
+  /**
+   * _farmlandsInView
+   * 範囲（判定する筆を覆う範囲）にある既存の OSM の農地を集める。
+   *
+   * 農地は 2 通りで届く。
+   * 単純な農地はタグの付いた閉じた way で、穴のある農地は type=multipolygon の relation である。
+   * relation の外環のメンバーの way は、relation の形に含まれるので way としては集めない。
+   * 二重に数えると、覆う割合が実際より大きくなる。
+   * ただし、面を 1 つも作らなかった relation の外環の way は、way として集める。
+   * relation は外環ごとに面を作り、穴は面から差し引く。
+   * メンバーの一部しか読み込まれていない relation は `_partialMultipolygon` で形を作る。
+   *
+   * @param   {Extent}  extent
+   * @param   {Graph}   osmGraph
+   * @return  {Array}
+   */
+  _farmlandsInView(extent, osmGraph) {
+    const entities = this.context.systems.editor.intersects(extent);
+    const farmlands = [];
+    const outerWayIDs = new Set();
+
+    const isRing = ring => Array.isArray(ring) && ring.length >= 4 &&
+      ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1];
+
+    for (const entity of entities) {
+      if (entity.type !== 'relation') continue;
+      if (entity.tags?.type !== 'multipolygon') continue;
+      if (!utilFudeIsFarmland(entity.tags)) continue;
+
+      let polygons = [];
+      try {
+        const raw = entity.isComplete(osmGraph) ? entity.multipolygon(osmGraph) : this._partialMultipolygon(entity, osmGraph);
+        polygons = raw
+          .map(rings => rings.filter(isRing))
+          .filter(rings => rings.length && isRing(rings[0]));
+      } catch (e) {
+        polygons = [];   // node が欠けた relation
+      }
+
+      // 外環ごとに面を作る。外環を合わせた面積で比べると、区画ほどの外環を束ねた relation が大きな農地に見えるため
+      let produced = false;
+      for (let i = 0; i < polygons.length; i++) {
+        const farmland = utilFudeFarmland(`${entity.id}#${i}`, [polygons[i]]);
+        if (farmland) {
+          farmlands.push(farmland);
+          produced = true;
+        }
+      }
+
+      // 面を作らなかった relation の外環の way は、way として数える。外すと、どちらでも数えられない
+      if (produced) {
+        for (const m of entity.members ?? []) {
+          if (m.type === 'way' && (m.role || 'outer') === 'outer') outerWayIDs.add(m.id);
+        }
+      }
+    }
+
+    // relation を先に見て outerWayIDs を決めてから、way を集める
+    for (const entity of entities) {
+      if (entity.type !== 'way') continue;
+      if (!utilFudeIsFarmland(entity.tags)) continue;
+      if (outerWayIDs.has(entity.id)) continue;
+
+      let ring = null;
+      try {
+        if (entity.isClosed()) ring = entity.nodes.map(nodeID => osmGraph.entity(nodeID).loc);
+      } catch (e) {
+        ring = null;
+      }
+      if (!isRing(ring)) continue;
+
+      const farmland = utilFudeFarmland(entity.id, [[ring]]);
+      if (farmland) farmlands.push(farmland);
+    }
+
+    return farmlands;
+  }
+
+
+  /**
+   * _partialMultipolygon
+   * メンバーの一部しか読み込まれていない multipolygon の形を、読み込んだ way だけで作る。
+   * `osmRelation.multipolygon()` は、閉じない外環を無理に閉じ、外環の無い穴を外環として返す。
+   * そのまま使うと、弦で切った形や、穴（集落や池など）を農地として数えてしまう。
+   * ここでは、つないだ way の始まりと終わりが同じ node の外環だけを使う。
+   * 穴も閉じたものだけを使い、入る外環が無い穴は捨てる。
+   *
+   * @param   {osmRelation}  relation
+   * @param   {Graph}        osmGraph
+   * @return  {Array}  `multipolygon()` と同じ形の `[[外環, 穴, ...], ...]`
+   */
+  _partialMultipolygon(relation, osmGraph) {
+    const members = relation.members ?? [];
+    const closedRings = sequences => sequences
+      .filter(seq => {
+        const nodes = seq.nodes;
+        return nodes.length >= 4 && nodes[0].id === nodes[nodes.length - 1].id;
+      })
+      .map(seq => seq.nodes.map(node => node.loc));
+
+    const outers = closedRings(osmJoinWays(members.filter(m => (m.role || 'outer') === 'outer'), osmGraph));
+    const inners = closedRings(osmJoinWays(members.filter(m => m.role === 'inner'), osmGraph));
+
+    const result = outers.map(outer => [outer]);
+    for (const inner of inners) {
+      let o = outers.findIndex(outer => geomPolygonContainsPolygon(outer, inner));
+      if (o === -1) o = outers.findIndex(outer => geomPolygonIntersectsPolygon(outer, inner, false));
+      if (o !== -1) result[o].push(inner);
+    }
+    return result;
+  }
+
+
+  /**
+   * _osmLayerOff
+   * OSM のレイヤーが消えているかどうか。
+   * レイヤーを消すと、編集システムの中に OSM のデータが入らない。
+   * 重なりを確かめる材料が無いので、判定せずに筆を出す。
+   * @return {boolean}  レイヤーが消えていれば true
+   */
+  _osmLayerOff() {
+    const layer = this.context.systems.gfx?.scene?.layers?.get('osm');
+    return !!(layer && layer.enabled === false);
+  }
+
+
+  /**
+   * _osmTileXYAt
+   * 緯度経度からズーム `TILEZOOM` のタイル番号を求める。標準の Web Mercator の XYZ と同じ。
+   * @param   {Array}  loc  [lon, lat]
+   * @return  {Array}  [x, y]
+   */
+  _osmTileXYAt(loc) {
+    const n = Math.pow(2, TILEZOOM);
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+    const lon = clamp(loc[0], -180, 180);
+    const lat = clamp(loc[1], -MAX_MERCATOR_LAT, MAX_MERCATOR_LAT);
+    const latRad = lat * Math.PI / 180;
+
+    const x = clamp(Math.floor((lon + 180) / 360 * n), 0, n - 1);
+    const mercY = Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI;
+    const y = clamp(Math.floor((1 - mercY) / 2 * n), 0, n - 1);
+
+    return [x, y];
+  }
+
+
+  /**
+   * _osmTileIDsCovering
+   * 範囲を覆うズーム 16 のタイルの id を全部返す。
+   * 枚数が `MAX_TILES_PER_FUDE` を超えるときと数えられないときは null を返す。
+   * @param   {Extent}  extent
+   * @return  {Array?}
+   */
+  _osmTileIDsCovering(extent) {
+    const [minLon, minLat] = extent.min;
+    const [maxLon, maxLat] = extent.max;
+
+    const [xMin, yMin] = this._osmTileXYAt([minLon, maxLat]);   // 北西の角
+    const [xMax, yMax] = this._osmTileXYAt([maxLon, minLat]);   // 南東の角
+
+    const count = (xMax - xMin + 1) * (yMax - yMin + 1);
+    if (!Number.isFinite(count) || count > MAX_TILES_PER_FUDE) return null;
+
+    const ids = [];
+    for (let y = yMin; y <= yMax; y++) {
+      for (let x = xMin; x <= xMax; x++) {
+        ids.push(`${x},${y},${TILEZOOM}`);
+      }
+    }
+    return ids;
+  }
+
+
+  /**
+   * _differenceTouchesFarmland
+   * 編集の差分に既存の農地が含まれるかどうか。
+   * 農地が含まれない編集では判定の結果が変わらないので、記憶を残す。
+   * 差分の形は上流のファイルの持ち物なので、読めないときは記憶を消す側に倒す。
+   * 変わった地物そのものを先に見て、親をたどる重い `complete()` は後に置く。
+   * @param   {Difference}  difference
+   * @return  {boolean}     農地が含まれれば true
+   */
+  _differenceTouchesFarmland(difference) {
+    if (!difference) return true;
+
+    try {
+      for (const change of difference.changes.values()) {
+        if (utilFudeIsFarmland(change?.head?.tags)) return true;
+        if (utilFudeIsFarmland(change?.base?.tags)) return true;
+      }
+      // 農地の node だけを動かした場合は、親の way と relation に農地が現れる。
+      for (const entity of difference.complete().values()) {
+        if (utilFudeIsFarmland(entity?.tags)) return true;
+      }
+      return false;
+    } catch (e) {
+      return true;
+    }
+  }
+
+
+  /**
+   * _invalidateOverlapCache
+   * 重なりの判定の記憶を消す。次の `getData()` で判定し直す。
+   */
+  _invalidateOverlapCache() {
+    this._overlap.clear();
   }
 
 

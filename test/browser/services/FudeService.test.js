@@ -1,14 +1,37 @@
 describe('FudeService', () => {
   let _service;
 
+  class MockEditSystem {
+    constructor() {
+      this._graph = new Rapid.Graph();
+      this._entities = [];
+      this._listeners = new Map();   // Map(eventName -> Array(callback))
+    }
+    get staging() { return { graph: this._graph }; }
+    intersects() { return this._entities; }
+    on(eventName, callback) {
+      if (!this._listeners.has(eventName)) this._listeners.set(eventName, []);
+      this._listeners.get(eventName).push(callback);
+      return this;
+    }
+    emit(eventName, ...args) {
+      for (const callback of this._listeners.get(eventName) ?? []) {
+        callback(...args);
+      }
+    }
+  }
+
   class MockContext {
     constructor() {
+      this.layers = new Map();   // Map(layerID -> { enabled })
       this.systems = {
         l10n: { t: id => id },
         assets: { getFileURL: path => path },
         locations: { blocksAt: () => [] },
-        gfx: { deferredRedraw() {}, immediateRedraw() {} }
+        editor: new MockEditSystem(),
+        gfx: { deferredRedraw() {}, immediateRedraw() {}, scene: { layers: this.layers } }
       };
+      this.services = { osm: { _tileCache: { loaded: new Set() } } };
       this.viewport = new Rapid.sdk.Viewport();
       this.viewport.transform = { x: 0, y: 0, k: Rapid.sdk.geoZoomToScale(16) };
       this.viewport.dimensions = [1000, 1000];
@@ -49,6 +72,15 @@ describe('FudeService', () => {
     viewport.transform = { x: 0, y: 0, k: k };
     const p = viewport.project([137.30925, 36.7322]);
     viewport.transform = { x: 500 - p[0], y: 500 - p[1], k: k };
+  }
+
+  // 筆を覆うズーム 16 の OSM のタイルを、読み込み済みにする
+  function markTilesLoaded() {
+    const graph = _service._datasets.fudeJapan.graph;
+    const extent = graph.entity('w-10000000000001').extent(graph);
+    for (const id of _service._osmTileIDsCovering(extent)) {
+      _service.context.services.osm._tileCache.loaded.add(id);
+    }
   }
 
   let _origHash, _origFetch, _origWarn;
@@ -181,10 +213,328 @@ describe('FudeService', () => {
 
       // 筆の座標が画面の中央に来るようにする
       centerOnFude();
+      markTilesLoaded();
 
       const ways = _service.getData('fudeJapan').filter(e => e.type === 'way');
       expect(ways).to.have.length(1);
       expect(ways[0].id).to.eql('w-10000000000001');
+    });
+  });
+
+
+  describe('既存の農地との重なり', () => {
+    // 筆 (PADDY_XML) は経度 137.3090-137.3095、緯度 36.7320-36.7324 の長方形
+    const FUDE_ID = 'w-10000000000001';
+
+    // 農地の way を graph に足す。bounds は [minLon, minLat, maxLon, maxLat]
+    function addFarmWay(graph, wayID, bounds, tags) {
+      const [x0, y0, x1, y1] = bounds;
+      const locs = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+      const nodeIDs = locs.map((loc, i) => `${wayID}-n${i}`);
+      locs.forEach((loc, i) => { graph = graph.replace(Rapid.osmNode({ id: nodeIDs[i], loc: loc })); });
+      const way = Rapid.osmWay({ id: wayID, nodes: [...nodeIDs, nodeIDs[0]], tags: tags ?? { landuse: 'farmland' } });
+      return { graph: graph.replace(way), way };
+    }
+
+    const COVERS_FUDE = [137.3088, 36.7319, 137.3097, 36.7325];   // 筆を全部覆う小さな面（比 2.7）
+    const BIG = [137.30, 36.72, 137.32, 36.74];                    // 筆よりずっと大きな面
+    const LEFT_30 = [137.3090, 36.7320, 137.30915, 36.7324];       // 筆の左 30% だけの小さな面
+
+    function loadFude() {
+      return parseXML(parse(PADDY_XML)).then(results => {
+        const ds = _service._datasets.fudeJapan;
+        ds.graph.rebase(results, [ds.graph], true);
+        ds.tree.rebase(results, true);
+        centerOnFude();
+      });
+    }
+
+    function setOsm(graph, entities) {
+      const editor = _service.context.systems.editor;
+      editor._graph = graph;
+      editor._entities = entities;
+    }
+
+    function fudeWays() {
+      return _service.getData('fudeJapan').filter(e => e.type === 'way');
+    }
+
+    beforeEach(async () => {
+      await _service.startAsync();
+      await loadFude();
+      markTilesLoaded();
+    });
+
+
+    it('区画ほどの農地と重なる筆を getData から外す', () => {
+      const { graph, way } = addFarmWay(new Rapid.Graph(), 'w1', COVERS_FUDE);
+      setOsm(graph, [way]);
+      expect(fudeWays()).to.have.length(0);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('hidden');
+    });
+
+    it('外した筆のノードは残す', () => {
+      const { graph, way } = addFarmWay(new Rapid.Graph(), 'w1', COVERS_FUDE);
+      setOsm(graph, [way]);
+      const entities = _service.getData('fudeJapan');
+      expect(entities.filter(e => e.type === 'node')).to.have.length(4);
+    });
+
+    it('大きな農地の中の筆は残し、overlapOf が large を返す', () => {
+      const { graph, way } = addFarmWay(new Rapid.Graph(), 'w1', BIG);
+      setOsm(graph, [way]);
+      expect(fudeWays()).to.have.length(1);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('large');
+    });
+
+    it('農地が無ければ none、少しだけ重なれば partial を返し、どちらも残す', () => {
+      setOsm(new Rapid.Graph(), []);
+      expect(fudeWays()).to.have.length(1);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('none');
+
+      const { graph, way } = addFarmWay(new Rapid.Graph(), 'w1', LEFT_30);
+      setOsm(graph, [way]);
+      _service._invalidateOverlapCache();
+      expect(fudeWays()).to.have.length(1);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('partial');
+    });
+
+    it('まだ判定していない筆では overlapOf が undefined を返す', () => {
+      expect(_service.overlapOf(FUDE_ID)).to.be.undefined;
+    });
+
+    it('OSM のタイルが読み込まれていない筆は出さず、結果を覚えない', () => {
+      _service.context.services.osm._tileCache.loaded.clear();
+      setOsm(new Rapid.Graph(), []);
+      expect(fudeWays()).to.have.length(0);
+      expect(_service.overlapOf(FUDE_ID)).to.be.undefined;
+
+      markTilesLoaded();
+      expect(fudeWays()).to.have.length(1);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('none');
+    });
+
+    it('OSM のレイヤーが消えていれば全部の筆を出し、overlapOf が unknown を返す', () => {
+      const { graph, way } = addFarmWay(new Rapid.Graph(), 'w1', COVERS_FUDE);
+      setOsm(graph, [way]);
+      _service.context.services.osm._tileCache.loaded.clear();
+      _service.context.layers.set('osm', { enabled: false });
+
+      expect(fudeWays()).to.have.length(1);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('unknown');
+
+      // レイヤーを戻したら、判定し直す
+      _service.context.layers.set('osm', { enabled: true });
+      markTilesLoaded();
+      expect(fudeWays()).to.have.length(0);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('hidden');
+    });
+
+    it('relation の外環のメンバーの way を二重に数えない', () => {
+      // 筆の左 30% の way と、同じ形の relation。二重に数えると 0.6 で hidden になる
+      let { graph, way } = addFarmWay(new Rapid.Graph(), 'w1', LEFT_30);
+      const rel = Rapid.osmRelation({
+        id: 'r1',
+        tags: { type: 'multipolygon', landuse: 'farmland' },
+        members: [{ id: way.id, type: 'way', role: 'outer' }]
+      });
+      graph = graph.replace(rel);
+      setOsm(graph, [way, rel]);
+
+      expect(fudeWays()).to.have.length(1);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('partial');
+    });
+
+    it('relation の穴は面から差し引く', () => {
+      // 筆を全部覆う外環に、筆の位置の穴を開ける。覆う割合は 0 になる
+      let r = addFarmWay(new Rapid.Graph(), 'w1', COVERS_FUDE, {});
+      r = addFarmWay(r.graph, 'w2', [137.3089, 36.73195, 137.30965, 36.73245], {});
+      const rel = Rapid.osmRelation({
+        id: 'r1',
+        tags: { type: 'multipolygon', landuse: 'farmland' },
+        members: [{ id: 'w1', type: 'way', role: 'outer' }, { id: 'w2', type: 'way', role: 'inner' }]
+      });
+      setOsm(r.graph.replace(rel), [rel]);
+
+      expect(fudeWays()).to.have.length(1);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('none');
+    });
+
+    it('メンバーが欠けた relation で例外を出さない', () => {
+      const rel = Rapid.osmRelation({
+        id: 'r1',
+        tags: { type: 'multipolygon', landuse: 'farmland' },
+        members: [{ id: 'w-missing', type: 'way', role: 'outer' }]
+      });
+      setOsm(new Rapid.Graph().replace(rel), [rel]);
+
+      expect(() => _service.getData('fudeJapan')).to.not.throw();
+      expect(fudeWays()).to.have.length(1);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('none');
+    });
+
+    it('relation は外環ごとに判定する', () => {
+      // 区画ほどの外環が 2 つ。面積を合わせると比 5.4 で large になるが、筆を覆う外環だけで見れば hidden
+      let r = addFarmWay(new Rapid.Graph(), 'w1', COVERS_FUDE, {});
+      r = addFarmWay(r.graph, 'w2', [137.3100, 36.7319, 137.3109, 36.7325], {});
+      const rel = Rapid.osmRelation({
+        id: 'r1',
+        tags: { type: 'multipolygon', landuse: 'farmland' },
+        members: [{ id: 'w1', type: 'way', role: 'outer' }, { id: 'w2', type: 'way', role: 'outer' }]
+      });
+      setOsm(r.graph.replace(rel), [rel]);
+
+      expect(fudeWays()).to.have.length(0);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('hidden');
+    });
+
+    // 開いた way を足す。locs の点を順に結ぶ
+    function addOpenWay(graph, wayID, locs, nodeIDs) {
+      locs.forEach((loc, i) => { graph = graph.replace(Rapid.osmNode({ id: nodeIDs[i], loc: loc })); });
+      const way = Rapid.osmWay({ id: wayID, nodes: nodeIDs, tags: {} });
+      return { graph: graph.replace(way), way };
+    }
+
+    it('メンバーが欠けた relation では、読み込んだ way で閉じない外環を使わない', () => {
+      // 筆を覆う長方形の外環を 2 本に分け、3 辺の way だけを読み込む。無理に閉じると筆を全部覆う
+      const [x0, y0, x1, y1] = COVERS_FUDE;
+      const { graph, way } = addOpenWay(new Rapid.Graph(), 'w1',
+        [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], ['n0', 'n1', 'n2', 'n3']);
+      const rel = Rapid.osmRelation({
+        id: 'r1',
+        tags: { type: 'multipolygon', landuse: 'farmland' },
+        members: [{ id: 'w1', type: 'way', role: 'outer' }, { id: 'w-missing', type: 'way', role: 'outer' }]
+      });
+      setOsm(graph.replace(rel), [way, rel]);
+
+      expect(fudeWays()).to.have.length(1);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('none');
+    });
+
+    it('メンバーが欠けた relation では、外環の無い穴を農地として数えない', () => {
+      const r = addFarmWay(new Rapid.Graph(), 'w2', COVERS_FUDE, {});
+      const rel = Rapid.osmRelation({
+        id: 'r1',
+        tags: { type: 'multipolygon', landuse: 'farmland' },
+        members: [{ id: 'w-missing', type: 'way', role: 'outer' }, { id: 'w2', type: 'way', role: 'inner' }]
+      });
+      setOsm(r.graph.replace(rel), [r.way, rel]);
+
+      expect(fudeWays()).to.have.length(1);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('none');
+    });
+
+    it('メンバーが欠けた relation でも、読み込んだ way で閉じる外環とその穴は使う', () => {
+      // 筆を覆う閉じた外環に、筆の位置の穴。もう 1 つの外環は欠けている
+      let r = addFarmWay(new Rapid.Graph(), 'w1', COVERS_FUDE, {});
+      r = addFarmWay(r.graph, 'w2', [137.3089, 36.73195, 137.30965, 36.73245], {});
+      const rel = Rapid.osmRelation({
+        id: 'r1',
+        tags: { type: 'multipolygon', landuse: 'farmland' },
+        members: [
+          { id: 'w1', type: 'way', role: 'outer' },
+          { id: 'w-missing', type: 'way', role: 'outer' },
+          { id: 'w2', type: 'way', role: 'inner' }
+        ]
+      });
+      setOsm(r.graph.replace(rel), [rel]);
+      expect(fudeWays()).to.have.length(1);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('none');   // 穴が筆を抜く
+
+      // 穴が無ければ、閉じた外環で hidden になる
+      const rel2 = Rapid.osmRelation({
+        id: 'r2',
+        tags: { type: 'multipolygon', landuse: 'farmland' },
+        members: [{ id: 'w1', type: 'way', role: 'outer' }, { id: 'w-missing', type: 'way', role: 'outer' }]
+      });
+      setOsm(r.graph.replace(rel2), [rel2]);
+      _service._invalidateOverlapCache();
+      expect(fudeWays()).to.have.length(0);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('hidden');
+    });
+
+    it('面を作らなかった relation の外環の way は、way として数える', () => {
+      // 農地のタグの付いた閉じた way w1 が、欠けた relation の外環のメンバーになっている。
+      // w1 の端に開いた way w3 がつながるので、読み込んだ way では閉じた外環ができない
+      let r = addFarmWay(new Rapid.Graph(), 'w1', COVERS_FUDE);
+      const start = r.graph.entity('w1-n0').loc;
+      r = addOpenWay(r.graph, 'w3', [start, [137.3080, 36.7310]], ['w1-n0', 'n9']);
+      const rel = Rapid.osmRelation({
+        id: 'r1',
+        tags: { type: 'multipolygon', landuse: 'farmland' },
+        members: [
+          { id: 'w1', type: 'way', role: 'outer' },
+          { id: 'w3', type: 'way', role: 'outer' },
+          { id: 'w-missing', type: 'way', role: 'outer' }
+        ]
+      });
+      const w1 = r.graph.entity('w1');
+      setOsm(r.graph.replace(rel), [w1, r.way, rel]);
+
+      expect(fudeWays()).to.have.length(0);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('hidden');
+    });
+
+    it('農地以外のタグの面は材料にしない', () => {
+      const { graph, way } = addFarmWay(new Rapid.Graph(), 'w1', COVERS_FUDE, { landuse: 'residential' });
+      setOsm(graph, [way]);
+      expect(fudeWays()).to.have.length(1);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('none');
+    });
+
+    it('農地を含む編集のあとに判定をやり直す', () => {
+      setOsm(new Rapid.Graph(), []);
+      expect(fudeWays()).to.have.length(1);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('none');
+
+      const { graph, way } = addFarmWay(new Rapid.Graph(), 'w1', COVERS_FUDE);
+      setOsm(graph, [way]);
+      const difference = {
+        changes: new Map([[way.id, { base: undefined, head: way }]]),
+        complete: () => new Map()
+      };
+      _service.context.systems.editor.emit('stablechange', difference);
+
+      expect(fudeWays()).to.have.length(0);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('hidden');
+    });
+
+    it('OSM のデータの取り込み (merge) のあとに判定をやり直す', () => {
+      setOsm(new Rapid.Graph(), []);
+      expect(fudeWays()).to.have.length(1);
+
+      const { graph, way } = addFarmWay(new Rapid.Graph(), 'w1', COVERS_FUDE);
+      setOsm(graph, [way]);
+      _service.context.systems.editor.emit('merge');
+
+      expect(fudeWays()).to.have.length(0);
+    });
+
+    it('農地を含まない編集では判定の記憶を残す', () => {
+      setOsm(new Rapid.Graph(), []);
+      expect(fudeWays()).to.have.length(1);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('none');
+
+      const { graph, way } = addFarmWay(new Rapid.Graph(), 'w1', COVERS_FUDE);
+      setOsm(graph, [way]);
+      const building = Rapid.osmWay({ id: 'w2', tags: { building: 'yes' } });
+      const difference = {
+        changes: new Map([[building.id, { base: undefined, head: building }]]),
+        complete: () => new Map([[building.id, building]])
+      };
+      _service.context.systems.editor.emit('stablechange', difference);
+
+      // 記憶が残るので、農地が足されていても結果は変わらない
+      expect(fudeWays()).to.have.length(1);
+      expect(_service.overlapOf(FUDE_ID)).to.eql('none');
+    });
+
+    it('resetAsync で判定の記憶を消す', async () => {
+      setOsm(new Rapid.Graph(), []);
+      _service.getData('fudeJapan');
+      expect(_service.overlapOf(FUDE_ID)).to.eql('none');
+      await _service.resetAsync();
+      expect(_service.overlapOf(FUDE_ID)).to.be.undefined;
     });
   });
 
@@ -196,6 +546,7 @@ describe('FudeService', () => {
       ds.graph.rebase(results, [ds.graph], true);
       ds.tree.rebase(results, true);
       centerOnFude();
+      markTilesLoaded();
       expect(_service.getData('fudeJapan')).to.not.be.empty;
 
       await _service.resetAsync();

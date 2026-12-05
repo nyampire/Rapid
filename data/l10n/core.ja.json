@@ -771,6 +771,11 @@
       "floor_height_generic": "住宅としては 1 階あたりの高さが極端です。",
       "unknown": "高さが怪しいと判定されました。"
     },
+    "fude_overlap_notice": {
+      "large": "この筆は、OSM にある大きな農地の面の中にあります。",
+      "partial": "この筆は、OSM にある農地の面と一部重なっています。",
+      "unknown": "OSM のレイヤーが消えているため、既存の農地との重なりを確かめていません。"
+    },
     "help": {
       "areas": {
         "add_area_command": "エリアを追加するには、マップ上部のツールバーにある{area_icon} **{area}**ボタンを押すか、ショートカットキー`{add_area_key}`を押してください。",

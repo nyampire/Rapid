@@ -416,6 +416,38 @@ describe('UiRapidInspector', () => {
   });
 
 
+  describe('#renderFudeOverlap', () => {
+    afterEach(() => d3.selectAll('.test-body').remove());
+
+    function render(datum, kind) {
+      inspector.context.services.fude = { overlapOf: () => kind };
+      inspector.datum = datum;
+      const $body = d3.select('body').append('div').attr('class', 'test-body');
+      $body.append('div').attr('class', 'tag-info');
+      inspector.renderFudeOverlap($body);
+      return $body;
+    }
+
+    it('shows the large notice for a fude parcel inside a larger farmland area', () => {
+      const $body = render({ __service__: 'fude', id: 'w-1' }, 'large');
+      const $notice = $body.select('.fude-overlap-notice');
+      expect($notice.empty()).to.be.false;
+      expect($notice.text()).to.contain('fude_overlap_notice.large');
+      expect($body.node().firstChild.classList.contains('fude-overlap-notice')).to.be.true;
+    });
+
+    it('draws nothing for a fude parcel that does not overlap', () => {
+      const $body = render({ __service__: 'fude', id: 'w-1' }, 'none');
+      expect($body.select('.fude-overlap-notice').empty()).to.be.true;
+    });
+
+    it('draws nothing for a Plateau candidate', () => {
+      const $body = render({ __service__: 'plateau', id: 'w-1' }, 'large');
+      expect($body.select('.fude-overlap-notice').empty()).to.be.true;
+    });
+  });
+
+
   describe('#renderHeightWarning', () => {
     function plateauDatum(extra = {}) {
       return Object.assign(

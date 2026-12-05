@@ -3708,6 +3708,17 @@ li.issue-fix-item button:not(.actionable) .fix-icon {
 .plateau-height-warning-advice {
     margin: 0;
 }
+.fude-overlap-notice {
+    margin: 0 0 8px;
+    padding: 6px 8px;
+    border-left: 4px solid #e65100;
+    background: #fff3e0;
+    color: #4e342e;
+    font-size: 12px;
+}
+.fude-overlap-notice p {
+    margin: 0;
+}
 ul.plateau-additions.tag-list {
     margin: 6px 0 8px;
     padding: 0;
