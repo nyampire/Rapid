@@ -275,6 +275,13 @@ export function uiCommit(context) {
       setDataUsed = context.cleanTagValue(Array.from(used.data).filter(Boolean).join(';'));
     }
 
+    // 筆ポリゴンを取り消したときは、PLATEAU の値を入れる前に筆の出典を外す。
+    // 筆の source_ref が残っていると、PLATEAU の source_ref が入らないため。
+    const fude = utilFudeYearsUsed(used.data);
+    if (!fude.used) {
+      utilClearFudeSourceTags(sources, tags);
+    }
+
     // Record the data origin and the tool when Plateau buildings data is used.
     // `source_ref` has to be withdrawn again when it isn't -- this runs on every
     // render, so an undone transfer must not leave the provenance behind.
@@ -284,13 +291,11 @@ export function uiCommit(context) {
       utilClearPlateauSourceRef(tags);
     }
 
-    // 筆ポリゴンを使ったときは、年度ごとの出典を付ける。取り消したときは外す。
-    const fude = utilFudeYearsUsed(used.data);
+    // 筆ポリゴンを使ったときは、年度ごとの出典を付ける。
     if (fude.used) {
       utilApplyFudeSourceTags(sources, tags, fude.years);
-    } else {
-      utilClearFudeSourceTags(sources, tags);
     }
+
     if (setDataUsed) {
       tags.data_used = setDataUsed;
     } else {

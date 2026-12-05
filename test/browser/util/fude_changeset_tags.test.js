@@ -66,3 +66,20 @@ describe('utilClearFudeSourceTags', () => {
     expect(tags2.source_ref).to.equal('https://example.com/note');
   });
 });
+
+describe('筆と PLATEAU の出典の順序', () => {
+  const PLATEAU_SOURCE_REF = 'https://wiki.openstreetmap.org/wiki/MLIT_PLATEAU/imports_outline';
+
+  it('筆を取り消して PLATEAU だけになると、source_ref は PLATEAU の値になる', () => {
+    // 前の送信の画面で筆の値が入ったまま、筆を取り消して PLATEAU だけを使った状態
+    const sources = new Set(['MAFF japan, Fude dataset 2025']);
+    const tags = { source_ref: Rapid.FUDE_SOURCE_REF };
+
+    // commit.js の updateSessionChangesetTags と同じ順: 筆を使っていなければ先に消し、PLATEAU を入れる
+    Rapid.utilClearFudeSourceTags(sources, tags);
+    Rapid.utilApplyPlateauSourceTags(sources, tags);
+
+    expect(tags.source_ref).to.equal(PLATEAU_SOURCE_REF);
+    expect([...sources].some(v => v.startsWith(Rapid.FUDE_SOURCE))).to.be.false;
+  });
+});
