@@ -16,6 +16,11 @@ import { utilPlateauHeightWarningMessages } from '../util/plateau_height_warning
 
 const ACCEPT_FEATURES_LIMIT = 50;
 
+// 「次の候補」で移ったあと、航空写真を見る前に追加してしまわないよう、
+// 地図の移動が終わってから REVIEW_WAIT_MS たつまで追加を止める (ミリ秒)。
+const NEXT_CANDIDATE_EASE_MS = 250;
+const REVIEW_WAIT_MS = 500;
+
 
 /**
  * UiRapidInspector
@@ -73,6 +78,10 @@ export class UiRapidInspector {
     // 「次の候補」で選んだ候補の外形の ID。いちばん近い候補だけを見ると、
     // A → B → A と往復するので、一度選んだ候補を飛ばすために覚えておく。
     this._visitedCandidateIDs = new Set();
+
+    // 「次の候補」で選んだ直後で、まだ追加させない候補の ID と、それを解くタイマー
+    this._reviewWaitID = null;
+    this._reviewWaitTimer = null;
 
     // accept and enter one of these modes:
     this.moveFeature = (e, d) => this.acceptFeature(e, d, 'move');
@@ -190,6 +199,33 @@ export class UiRapidInspector {
 
 
   /**
+   * _startReviewWait
+   * 地図の移動が終わって REVIEW_WAIT_MS たつまで、この候補を追加させない。
+   * 前の候補の待ち時間が残っていれば、それは取り消す。
+   * @param  {string}  entityID  「次の候補」で選んだ候補の ID
+   */
+  _startReviewWait(entityID) {
+    window.clearTimeout(this._reviewWaitTimer);
+    this._reviewWaitID = entityID;
+    this._reviewWaitTimer = window.setTimeout(() => {
+      this._reviewWaitID = null;
+      if (this.datum?.id === entityID) this.render();   // 追加のボタンの見た目を戻す
+    }, NEXT_CANDIDATE_EASE_MS + REVIEW_WAIT_MS);
+  }
+
+
+  /**
+   * _isWaitingForReview
+   * 選んでいる候補が、「次の候補」で移った直後の待ち時間の中かどうか。
+   * 地図をクリックして選んだ別の候補は待たせない。
+   * @return {boolean}
+   */
+  _isWaitingForReview() {
+    return !!this.datum && this.datum.id === this._reviewWaitID;
+  }
+
+
+  /**
    * isAcceptFeatureDisabled
    * The "Add Feature" button is disabled for two reasons:
    *  - 'osm-layer-off': the OSM data layer is switched off, so a Plateau candidate
@@ -227,6 +263,10 @@ export class UiRapidInspector {
   acceptFeature(e, d, nextMode) {
     const datum = this.datum;
     if (!datum) return;
+
+    // 待ち時間の中の操作は捨てる。キーの押しっぱなしによる繰り返しも、
+    // 待ち時間が切れた瞬間に追加されてしまうので受け付けない。
+    if (e?.repeat || this._isWaitingForReview()) return;
 
     const context = this.context;
     const editor = context.systems.editor;
@@ -352,6 +392,7 @@ export class UiRapidInspector {
    * Plateau の候補を選んでいるときは、その外形の中心から、選んでいる候補と、
    * これまでに選んだ候補を除いて探す。全部選び終えていたら、覚えた候補を消して探し直す。
    * そうでなければ、覚えた候補を消して地図の中央から探す。ズームは変えない。
+   * 移ったあとは、地図の移動が終わって少したつまで、その候補を追加させない。
    * 閲覧モードか選択モードのときだけ働く。描画・移動・回転・保存などの途中では何もしない。
    * @return {boolean}  移ったら true
    */
@@ -399,8 +440,9 @@ export class UiRapidInspector {
     }
 
     const entity = next.entity;
+    this._startReviewWait(entity.id);   // `enter` で右の欄が描かれる前に始める
     context.enter('select', { selection: new Map().set(entity.id, entity) });
-    context.systems.map.centerEase(entity.extent(next.graph).center());
+    context.systems.map.centerEase(entity.extent(next.graph).center(), NEXT_CANDIDATE_EASE_MS);
     return true;
   }
 
@@ -828,6 +870,7 @@ export class UiRapidInspector {
       : (d.key === 'accept_only_this') ? this._osmLayerOffDisabled()
       : null;
     const isDisabled = !!disabledReason;
+    const isWaiting = (d.key !== 'ignore') && this._isWaitingForReview();
 
     // .choice-wrap
     let $choiceWrap = $choice.selectAll('.choice-wrap')
@@ -872,8 +915,8 @@ export class UiRapidInspector {
     $choiceWrap = $choiceWrap.merge($$choiceWrap);
 
     $choiceWrap.selectAll('button')
-      .classed('secondary', isDisabled)
-      .classed('disabled', isDisabled);
+      .classed('secondary', isDisabled || isWaiting)
+      .classed('disabled', isDisabled || isWaiting);
 
     $choiceWrap.selectAll('.choice-label')
       .text(l10n.t(d.labelStringID));
