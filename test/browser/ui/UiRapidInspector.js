@@ -324,6 +324,122 @@ describe('UiRapidInspector', () => {
   });
 
 
+  describe('waiting after selectNextCandidate', () => {
+    // 地図の移動 (250ms) が終わってから 500ms たつまで、選んだ候補を追加させない。
+    let clock, ctx, first, second, commits;
+
+    function makeCandidate(id, x) {
+      const node = Rapid.osmNode({ id, loc: [x, 0], tags: { building: 'yes' } });
+      const graph = new Rapid.Graph([node]);
+      Object.assign(node, { __service__: 'plateau', __datasetid__: 'plateauJapan' });
+      return { entity: node, graph, datasetID: 'plateauJapan', memberIDs: new Set([id]) };
+    }
+
+    function press(key, options) {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...options }));
+    }
+
+    beforeEach(() => {
+      clock = sinon.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      ctx = inspector.context;
+      const t = ctx.systems.l10n.t;
+      const keys = {
+        'shortcuts.command.accept_feature.key': 'A',
+        'shortcuts.command.move.key': 'M',
+        'shortcuts.command.rotate.key': 'R'
+      };
+      ctx.systems.l10n.t = (key) => keys[key] ?? t(key);
+      inspector._setupKeybinding();
+
+      first = makeCandidate('n1', 1);
+      second = makeCandidate('n2', 5);
+      inspector._candidates = () => [first, second];
+      ctx.services.plateau.graph = () => first.graph;
+
+      commits = [];
+      ctx.inIntro = true;
+      ctx.systems.rapid.datasets = new Map([['plateauJapan', { color: '#da26d3', getLabel: () => 'PLATEAU', tags: new Set() }]]);
+      ctx.systems.editor = { perform: () => {}, commit: (options) => commits.push(options) };
+      // 実際のエディタでは、選んだ候補がそのまま右の欄の datum になる。
+      ctx.enter = (modeID, options) => {
+        ctx.mode = { id: modeID };
+        if (modeID === 'select') inspector.datum = [...options.selection.values()][0];
+      };
+    });
+
+    afterEach(() => {
+      clock.restore();
+      inspector._keybinding.clear();
+      d3.selectAll('.test-wait').remove();
+    });
+
+    it('does not add the candidate until 500ms after the map has moved', () => {
+      inspector.selectNextCandidate();
+      clock.tick(749);
+      press('a');
+      expect(commits).to.have.lengthOf(0);
+      expect(inspector.datum).to.equal(first.entity);
+    });
+
+    it('drops the key pressed while waiting, and adds on a new press afterwards', () => {
+      inspector.selectNextCandidate();
+      press('a');
+      clock.tick(750);
+      expect(commits).to.have.lengthOf(0);
+      press('a');
+      expect(commits).to.have.lengthOf(1);
+    });
+
+    it('does not add when the key is held down through the wait', () => {
+      inspector.selectNextCandidate();
+      press('a');
+      clock.tick(750);
+      press('a', { repeat: true });
+      expect(commits).to.have.lengthOf(0);
+    });
+
+    it('also blocks Shift+A, move, and rotate', () => {
+      inspector.selectNextCandidate();
+      press('A', { shiftKey: true });
+      press('m');
+      press('r');
+      expect(commits).to.have.lengthOf(0);
+    });
+
+    it('does not make a candidate selected another way wait', () => {
+      inspector.selectNextCandidate();
+      inspector.datum = second.entity;    // 地図で別の候補をクリックした
+      press('a');
+      expect(commits).to.have.lengthOf(1);
+    });
+
+    it('starts the wait over when moving on to another candidate', () => {
+      inspector.selectNextCandidate();
+      clock.tick(700);
+      inspector.selectNextCandidate();
+      expect(inspector.datum).to.equal(second.entity);
+      clock.tick(700);
+      press('a');
+      expect(commits).to.have.lengthOf(0);
+      clock.tick(50);
+      press('a');
+      expect(commits).to.have.lengthOf(1);
+    });
+
+    it('dims the add button while waiting, but not the ignore button', () => {
+      const $parent = d3.select('body').append('div').attr('class', 'test-wait');
+      const isDimmed = () => $parent.selectAll('.choice-wrap > .choice-button').nodes()
+        .map(node => node.classList.contains('disabled'));
+
+      inspector.selectNextCandidate();
+      inspector.render($parent);
+      expect(isDimmed()).to.eql([true, false]);
+      clock.tick(750);
+      expect(isDimmed()).to.eql([false, false]);
+    });
+  });
+
+
   describe('#renderNextCandidate', () => {
     function candidate(id) {
       return { entity: { id, __service__: 'plateau' }, graph: null, datasetID: 'plateauJapan', memberIDs: new Set([id]) };
